@@ -819,14 +819,24 @@ async function loadEffectLog(key, force) {
   const entry = effectLogs.get(key);
   if (!entry || entry.loading || (!force && Date.now() - entry.at < 3000)) return;
   entry.loading = true;
+  let retry = false;
   try {
     const response = await fetch(`/effects/${key}/log`, {cache: "no-store"});
-    entry.text = response.ok ? await response.text() : "No log recorded for this effect.";
+    if (response.ok) entry.text = await response.text();
+    else if (response.status === 404) entry.text = "No log was recorded for this effect.";
+    else {
+      // A restart or a proxy hiccup, not a missing log: say so and try again.
+      entry.text = entry.text && !entry.failed ? entry.text : `Couldn't load the log (HTTP ${response.status}), retrying…`;
+      retry = true;
+    }
   } catch {
-    entry.text = "The log is unavailable.";
+    entry.text = entry.text && !entry.failed ? entry.text : "Couldn't reach the dashboard, retrying…";
+    retry = true;
   }
+  entry.failed = retry;
   entry.at = Date.now();
   entry.loading = false;
+  if (retry) setTimeout(() => { if (effectLogs.get(key)?.open) loadEffectLog(key, true); }, 4000);
   const pre = document.querySelector(`pre[data-effect-log="${key}"]`);
   if (pre) fillEffectLog(pre, entry.text);
 }
