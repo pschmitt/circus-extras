@@ -127,7 +127,7 @@ a.ref[data-kind="pr"]:hover { background: rgba(167, 139, 250, .24); }
 .eval-note a:hover { color: var(--ink-strong); }
 a.stat { color: inherit; text-decoration: none; transition: background .15s; }
 a.stat:hover { background: var(--raised); }
-a.stat:hover span { color: var(--ink); text-decoration: underline; }
+a.stat:hover > span { color: var(--ink); }
 .repo.current { background: var(--raised); }
 a.bar-run { display: block; }
 .eval-note { font-size: 0.75rem; color: var(--muted); font-family: var(--mono); }

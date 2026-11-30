@@ -1,11 +1,14 @@
 """Public README badges: the latest result of each repository, as an SVG."""
 
+from base64 import b64encode
 from html import escape
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 
 
 TTL = 60  # seconds a computed set of results is reused
+LOGO = "data:image/svg+xml;base64," + b64encode((Path(__file__).parent / "static" / "favicon.svg").read_bytes()).decode()
 STYLE = {
     "passing": "#2ea043",
     "failing": "#cf222e",
@@ -23,7 +26,8 @@ def text_width(text):
 def svg(label, message):
     """A flat badge in the style of shields.io."""
     color = STYLE.get(message, STYLE["unknown"])
-    left, right = text_width(label) + 12, text_width(message) + 12
+    # The dashboard's logo sits before the label, like a shields.io logo.
+    left, right = text_width(label) + 12 + 17, text_width(message) + 12
     width = left + right
     label, message = escape(label), escape(message)
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="20" role="img" aria-label="{label}: {message}">
@@ -31,8 +35,9 @@ def svg(label, message):
 <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>
 <clipPath id="r"><rect width="{width}" height="20" rx="3" fill="#fff"/></clipPath>
 <g clip-path="url(#r)"><rect width="{left}" height="20" fill="#555"/><rect x="{left}" width="{right}" height="20" fill="{color}"/><rect width="{width}" height="20" fill="url(#s)"/></g>
+<image x="5" y="3" width="14" height="14" href="{LOGO}"/>
 <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">
-<text x="{left / 2}" y="15" fill="#010101" fill-opacity=".3">{label}</text><text x="{left / 2}" y="14">{label}</text>
+<text x="{(left + 17) / 2}" y="15" fill="#010101" fill-opacity=".3">{label}</text><text x="{(left + 17) / 2}" y="14">{label}</text>
 <text x="{left + right / 2}" y="15" fill="#010101" fill-opacity=".3">{message}</text><text x="{left + right / 2}" y="14">{message}</text>
 </g></svg>
 """.encode()
@@ -59,7 +64,7 @@ class Badges:
         """(project id, result) of a repository by name, or (None, "unknown")."""
         with self.lock:
             if self.at is None or monotonic() - self.at >= TTL:
-                overview = self.board.circus.get("/operator/overview")
+                overview = self.board.overview(None)
                 projects = [{"id": row["id"], "name": row["name"]} for row in overview["projects"]]
                 jobsets = self.board.jobset_map(projects, None)
                 history = self.board.repo_history(projects, jobsets, None)

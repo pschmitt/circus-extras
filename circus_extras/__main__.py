@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+from threading import Thread
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
@@ -56,6 +57,7 @@ EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
 SESSION_COOKIES = ("circus_user_session", "circus_session")
 STREAM_INTERVAL = 3
+WARM_INTERVAL = 20  # seconds between background refreshes of the shared board data
 BOARDS = {}
 BADGES = {}
 
@@ -481,6 +483,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
 
+def keep_warm(board):
+    """Keep the overview, jobsets and repository history fresh with the service key.
+
+    A page load then finds them ready instead of waiting for Circus to
+    compute them cold, which takes seconds.
+    """
+    while True:
+        try:
+            board.snapshot(None, history=True)
+        except (HTTPError, URLError, OSError, ValueError, KeyError):
+            pass
+        sleep(WARM_INTERVAL)
+
+
 def main():
     parser = ArgumentParser(description="Read-only Circus dashboard and demand adapter")
     parser.add_argument("--circus-url", required=True)
@@ -517,6 +533,9 @@ def main():
     circus = Circus(options.circus_url, options.api_key_file)
     worker_client = Circus(options.circus_url, options.worker_key_file)
     bump_client = Circus(options.circus_url, options.bump_key_file) if options.bump_key_file else None
+    if options.api_key_file and not options.adapter_only:
+        board = BOARDS.setdefault(id(circus), Board(circus))
+        Thread(target=keep_warm, args=(board,), daemon=True).start()
     handler = partial(Handler, circus=circus, worker_client=worker_client, options=options, bump_client=bump_client)
     with ThreadingHTTPServer(("127.0.0.1", options.port), handler) as server:
         server.serve_forever()

@@ -12,6 +12,8 @@ HISTORY = 10
 MAX_JOBS = 600
 JOBSET_TTL = 300
 HISTORY_TTL = 60
+OVERVIEW_TTL = 5    # seconds one Circus overview serves every viewer of its kind
+ROLE_TTL = 30       # seconds a session's role is trusted before asking Circus again
 SUMMARY_CACHE = 4096
 LOG_SEARCH = 400
 JOB_LIST = {"run": 300, "queued": 300, "fail": 200, "ok": 100}
@@ -98,6 +100,53 @@ class Board:
         self.history = {}
         self.finished_jobs = {}
         self.owners = {}
+        self.overviews = {}                                  # admin? -> (time, overview)
+        self.fetching = {False: Lock(), True: Lock()}
+        self.roles = {}                                      # session cookie -> (time, admin?)
+
+    def admin(self, cookie):
+        """Whether the session belongs to an admin; raises when Circus rejects it.
+
+        The service key (cookie None) reads as a non-admin, like the read-only
+        key it is. Every session is checked with Circus before it gets a shared
+        overview, so a signed-out visitor never sees one.
+        """
+        if cookie is None:
+            return False
+        with self.lock:
+            known = self.roles.get(cookie)
+        if known and monotonic() - known[0] < ROLE_TTL:
+            return known[1]
+        admin = self.circus.get("/me", cookie=cookie).get("role") == "admin"
+        with self.lock:
+            if len(self.roles) > 256:
+                self.roles.clear()
+            self.roles[cookie] = (monotonic(), admin)
+        return admin
+
+    def overview(self, cookie, quick=False):
+        """Circus's operator overview, shared for a few seconds by viewers of the same kind.
+
+        Circus computes it from every build each time, which takes a second warm
+        and many cold. Admins also see hidden projects, so they get their own
+        copy; with quick=True an admin may get the non-admin one, a subset.
+        """
+        admin = self.admin(cookie)
+        kinds = (admin, False) if quick and admin else (admin,)
+        with self.lock:
+            for kind in kinds:
+                cached = self.overviews.get(kind)
+                if cached and monotonic() - cached[0] < OVERVIEW_TTL:
+                    return cached[1]
+        with self.fetching[admin]:
+            with self.lock:
+                cached = self.overviews.get(admin)
+            if cached and monotonic() - cached[0] < OVERVIEW_TTL:
+                return cached[1]  # another request fetched it while this one waited
+            overview = self.circus.get("/operator/overview", cookie=cookie)
+            with self.lock:
+                self.overviews[admin] = (monotonic(), overview)
+            return overview
 
     def page(self, path, cookie, limit, **params):
         rows = []
@@ -237,7 +286,7 @@ class Board:
         with self.lock:
             jobsets = self.jobsets
         if row["jobset_id"] not in jobsets:
-            overview = self.circus.get("/operator/overview", cookie=cookie)
+            overview = self.overview(cookie)
             jobsets = self.jobset_map([{"id": r["id"], "name": r["name"]} for r in overview["projects"]], cookie)
         project = jobsets.get(row["jobset_id"], {}).get("project_id")
         rows = [row]
@@ -259,7 +308,7 @@ class Board:
         with self.lock:
             jobsets = self.jobsets
         if row["jobset_id"] not in jobsets:
-            overview = self.circus.get("/operator/overview", cookie=cookie)
+            overview = self.overview(cookie)
             jobsets = self.jobset_map([{"id": r["id"], "name": r["name"]} for r in overview["projects"]], cookie)
         owner = jobsets.get(row["jobset_id"], {})
         result = {
@@ -375,7 +424,7 @@ class Board:
         with self.lock:
             jobsets = self.jobsets
         if not jobsets:
-            overview = self.circus.get("/operator/overview", cookie=cookie)
+            overview = self.overview(cookie)
             jobsets = self.jobset_map([{"id": r["id"], "name": r["name"]} for r in overview["projects"]], cookie)
         if project:
             rows = []
@@ -436,7 +485,7 @@ class Board:
 
     def snapshot(self, cookie=None, history=True):
         """The board; history=False skips (re)computing repository history for a quick first frame."""
-        overview = self.circus.get("/operator/overview", cookie=cookie)
+        overview = self.overview(cookie, quick=not history)
         projects = [{"id": row["id"], "name": row["name"]} for row in overview["projects"]]
         jobsets = self.jobset_map(projects, cookie)
         evaluations = self.circus.get("/evaluations", cookie=cookie, limit=EVALUATIONS)["items"]

@@ -35,6 +35,10 @@ class FakeBoard:
         self.circus = circus
         self.cookies = []
 
+    def overview(self, cookie):
+        self.cookies.append(cookie)
+        return self.circus.get("/operator/overview", cookie=cookie)
+
     def jobset_map(self, projects, cookie):
         self.cookies.append(cookie)
         return {}
