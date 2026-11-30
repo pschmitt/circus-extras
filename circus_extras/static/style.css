@@ -248,12 +248,12 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .worker-item:hover { background: var(--raised); }
 .worker-id { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .worker-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.platform { flex: none; width: 15px; height: 15px; }
+.platform { flex: none; width: 13px; height: 13px; }
 .platform-github { fill: #e6edf3; }
 .platform-openstack { fill: #ed1944; }
 .platform-server { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.worker-facts { padding-left: 23px;  font: 11px var(--mono); color: var(--faint); }
-.worker-builds { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 10px 28px; }
+.worker-facts { padding-left: 21px; font: 11px var(--mono); color: var(--faint); }
+.worker-builds { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 10px 19px; }
 .worker-build { display: grid; grid-template-columns: 8px minmax(0, 1fr) minmax(0, 320px) 72px; gap: 10px; align-items: center; font-size: 12px; }
 .worker-build-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: breathe 1.2s ease-in-out infinite; }
 .worker-job { font: 500 12px var(--mono); color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -434,7 +434,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .worker { grid-template-columns: minmax(0, 1fr) auto; }
   .worker-build { grid-template-columns: 8px minmax(0, 1fr) auto; }
   .worker-build-meta { display: none; }
-  .worker-builds { padding-left: 16px; }
+  .worker-builds { padding-left: 19px; }
   .worker .slots { grid-column: 1 / -1; grid-row: 2; }
   .worker .worker-system { display: none; }
   .effect-row { grid-template-columns: auto minmax(0, 1fr) auto; }
