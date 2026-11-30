@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 import sqlite3
 from time import time
+from urllib.error import URLError
 from urllib.request import Request
 from uuid import UUID
 
@@ -40,7 +41,13 @@ def fits(build, worker):
 
 
 def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit=500):
-    workers = inventory.get("/admin/builders/sessions/connected")
+    try:
+        workers = inventory.get("/admin/builders/sessions/connected")
+    except URLError as error:
+        if not isinstance(error.reason, ConnectionRefusedError):
+            raise
+        LOG.info("Circus API is not listening yet; retrying on the next timer tick")
+        return 0
     native_arm = [w for w in workers if worker_pool(w["name"]) == POOLS["arm"]]
     if not native_arm:
         return 0

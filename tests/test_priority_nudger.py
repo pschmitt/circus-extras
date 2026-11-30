@@ -1,5 +1,7 @@
 import sqlite3
 from unittest import TestCase
+from unittest.mock import patch
+from urllib.error import URLError
 from uuid import UUID
 
 from circus_extras.priority_nudger import nudge
@@ -65,6 +67,11 @@ class PriorityNudgerTests(TestCase):
     def test_idle_arm_does_not_trigger_steering(self):
         self.api.workers[0]["current_jobs"] = 1
         self.assertEqual(self.run_nudger(), 0)
+
+    def test_startup_defers_when_the_api_is_not_listening(self):
+        with patch.object(self.api, "get", side_effect=URLError(ConnectionRefusedError())):
+            self.assertEqual(self.run_nudger(), 0)
+        self.assertFalse(self.bumped)
 
     def test_pressure_on_x86_does_not_trigger_steering(self):
         self.api.workers[1]["cpu_psi_avg10"] = 65
