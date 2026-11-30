@@ -2,6 +2,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from io import BytesIO
 import json
+from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 import unittest
@@ -151,9 +152,9 @@ class SignedOutCircus:
 
 
 class BoardRouteTests(unittest.TestCase):
-    def serve(self, circus):
+    def serve(self, circus, effects_directory=None):
         options = SimpleNamespace(user_sessions=False, adapter_only=False, exact_output_project=[],
-                                  effects_directory=None)
+                                  effects_directory=effects_directory)
         server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, circus=circus, worker_client=circus, options=options))
         self.addCleanup(server.server_close)
         Thread(target=server.serve_forever, daemon=True).start()
@@ -168,6 +169,33 @@ class BoardRouteTests(unittest.TestCase):
             data = json.load(response)
         self.assertEqual(data["evaluations"][0]["jobs"][0]["state"], "ok")
         self.assertEqual(data["effects"], {})
+
+    def test_effect_logs_are_served_and_symlinks_refused(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            commit = "a" * 40
+            (Path(tmp) / f"{commit}.json").write_text(json.dumps({
+                "commit": commit, "updated_at": 5, "repository": "o/r", "branch": "main",
+                "effects": [{"name": "publish.a", "state": "failed", "message": "exit 1",
+                             "started_at": 1, "finished_at": 4, "after": ["publish.b"], "log": True}],
+            }))
+            logs = Path(tmp) / "logs" / commit
+            logs.mkdir(parents=True)
+            (logs / "publish.a.log").write_text("line one\nline two\n")
+            os.symlink("/etc/hostname", logs / "publish.b.log")
+            url = self.serve(BoardCircus(), tmp)
+            with urlopen(url + f"/effects/{commit}/publish.a/log", timeout=5) as response:
+                self.assertEqual(response.read(), b"line one\nline two\n")
+            for name in ("publish.b", "missing"):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(url + f"/effects/{commit}/{name}/log", timeout=5)
+                self.addCleanup(error.exception.close)
+                self.assertEqual(error.exception.code, 404)
+            with urlopen(url + "/effects", timeout=5) as response:
+                run = json.load(response)[0]
+            self.assertEqual((run["repository"], run["effects"][0]["after"], run["effects"][0]["log"]),
+                             ("o/r", ["publish.b"], True))
 
     def test_stream_reports_sign_out_and_closes(self):
         with urlopen(self.serve(SignedOutCircus()) + "/board/stream", timeout=5) as response:

@@ -72,7 +72,20 @@
 
     <div class="lower">
       <section id="repos" class="panel repos-panel" aria-labelledby="repos-title">
-        <div class="panel-head"><h2 id="repos-title">Repositories</h2><span class="small muted">last 10 pushes · bar height = duration · click a bar to open it</span></div>
+        <div class="panel-head">
+          <h2 id="repos-title">Repositories</h2>
+          <span class="head-tools">
+            <span class="small muted">last 10 pushes · bar height = duration</span>
+            <label class="sort small muted">sort by
+              <select id="repo-sort">
+                <option value="name">name</option>
+                <option value="recent">latest push</option>
+                <option value="failing">failing first</option>
+                <option value="slowest">slowest first</option>
+              </select>
+            </label>
+          </span>
+        </div>
         <div id="repo-list" class="repo-grid"></div>
       </section>
 
@@ -83,7 +96,7 @@
       </section>
 
       <section id="effects" class="panel effects-panel" aria-labelledby="effects-title">
-        <div class="panel-head"><h2 id="effects-title">Effects</h2><span class="small muted">publishing after successful builds</span></div>
+        <div class="panel-head"><h2 id="effects-title">Effects</h2><span class="small muted">publishing after successful builds · last 10 commits</span></div>
         <div id="effect-list"></div>
       </section>
     </div>

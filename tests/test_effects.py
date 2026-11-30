@@ -23,9 +23,11 @@ class RunGroupTest(unittest.TestCase):
                 ce.run_group(["sh", "-c", f"sleep 60 & echo $! > {pid_file}; wait"], 0.5)
             pid = int(pid_file.read_text())
             for _ in range(50):
-                stat = Path(f"/proc/{pid}/stat")
-                if not stat.exists() or stat.read_text().split()[2] == "Z":
-                    return
+                try:
+                    if Path(f"/proc/{pid}/stat").read_text().split()[2] == "Z":
+                        return
+                except (FileNotFoundError, ProcessLookupError):
+                    return  # already reaped
                 time.sleep(0.1)
             self.fail("grandchild survived the timeout")
 
@@ -263,12 +265,38 @@ class DryRunTest(unittest.TestCase):
         self.assertFalse(any(s.changed_dir.glob("*")) if s.changed_dir.exists() else False)
         snapshot = json.loads((status_dir / f"{'a' * 40}.json").read_text())
         self.assertEqual(
-            snapshot["effects"],
+            [{key: effect[key] for key in ("name", "state", "message")} for effect in snapshot["effects"]],
             [
                 {"name": name, "state": "dry_run", "message": "The effect was selected in a dry run."}
                 for name in ("publish.a", "publish.b")
             ],
         )
+        self.assertEqual([effect["after"] for effect in snapshot["effects"]], [[], ["publish.a"]])
+        self.assertEqual((snapshot["repository"], snapshot["branch"], snapshot["dry_run"]), ("o/r", "main", True))
+
+
+class EffectLogTest(unittest.TestCase):
+    def test_output_is_redacted_and_kept_group_readable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            secrets = directory / "secrets.json"
+            secrets.write_text(json.dumps({"deploy": {"data": {"token": "hunter2-very-secret", "n": 3}}}))
+            s = settings(directory, status_dir=directory / "status", secrets_file=secrets)
+            (directory / "status").mkdir()
+            path = ce.effect_log_path(s, "a" * 40, "publish.a")
+            script = "echo using hunter2-very-secret; echo ghp_" + "x" * 30 + " >&2; exit 3"
+            code = ce.run_logged(["sh", "-c", script], 10, path, ce.secret_values(secrets))
+            self.assertEqual(code, 3)
+            text = path.read_text()
+            self.assertNotIn("hunter2", text)
+            self.assertNotIn("ghp_", text)
+            self.assertEqual(text.count(ce.REDACTED), 2)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
+    def test_unsafe_names_get_no_log(self) -> None:
+        s = settings(Path("/tmp"), status_dir=Path("/tmp/status"))
+        self.assertIsNone(ce.effect_log_path(s, "a" * 40, "../escape"))
+        self.assertIsNone(ce.effect_log_path(s, "not-a-commit", "publish.a"))
 
 
 if __name__ == "__main__":

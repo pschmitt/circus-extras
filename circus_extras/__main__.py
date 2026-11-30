@@ -5,6 +5,7 @@ from hmac import compare_digest
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
 from time import sleep
@@ -32,6 +33,8 @@ ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
 PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
 BOARD_EVALUATION = re.compile(rf"/board/evaluations/({ID})")
+EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za-z0-9_.+-]{0,120})/log")
+EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
@@ -40,7 +43,11 @@ STREAM_INTERVAL = 3
 BOARDS = {}
 
 
-def recent_effects(directory):
+def number(value):
+    return value if type(value) in {int, float} else None
+
+
+def recent_effects(directory, limit=10):
     snapshots = []
     if directory is None:
         return snapshots
@@ -54,15 +61,48 @@ def recent_effects(directory):
             if record["commit"] != path.stem:
                 continue
             effects = [
-                {"name": effect["name"][:120], "state": effect["state"][:40]}
+                {
+                    "name": effect["name"][:120],
+                    "state": effect["state"][:40],
+                    "message": str(effect.get("message") or "")[:300],
+                    "started_at": number(effect.get("started_at")),
+                    "finished_at": number(effect.get("finished_at")),
+                    "after": [str(name)[:120] for name in (effect.get("after") or [])][:16],
+                    "log": effect.get("log") is True,
+                }
                 for effect in record["effects"][:32]
             ]
-            snapshots.append(
-                {"commit": path.stem, "updated_at": int(record["updated_at"]), "effects": effects}
-            )
-        except (OSError, ValueError, TypeError, KeyError):
+            snapshots.append({
+                "commit": path.stem,
+                "updated_at": int(record["updated_at"]),
+                "repository": str(record.get("repository") or "")[:200],
+                "branch": str(record.get("branch") or "")[:200],
+                "dry_run": record.get("dry_run") is True,
+                "effects": effects,
+            })
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             continue
-    return sorted(snapshots, key=lambda record: record["updated_at"], reverse=True)[:3]
+    return sorted(snapshots, key=lambda record: record["updated_at"], reverse=True)[:limit]
+
+
+def effect_log(directory, commit, name):
+    """The tail of one effect's redacted log, never followed through a symlink."""
+    if directory is None:
+        return None
+    logs = Path(directory) / "logs"
+    folder = logs / commit
+    if logs.is_symlink() or folder.is_symlink():
+        return None
+    try:
+        fd = os.open(folder / f"{name}.log", os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if size > EFFECT_LOG_TAIL:
+            handle.seek(size - EFFECT_LOG_TAIL)
+            handle.readline()
+        return handle.read()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -122,6 +162,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.proxy(path)
             elif PROJECT_ROUTE.fullmatch(path):
                 self.json(self.circus.get(path, limit=50, cookie=self.dashboard_cookie()))
+            elif (match := EFFECT_LOG.fullmatch(path)):
+                if self.options.user_sessions:
+                    self.circus.get("/builds", limit=1, cookie=self.dashboard_cookie())
+                body = effect_log(self.options.effects_directory, *match.groups())
+                if body is None:
+                    self.send_error(404)
+                else:
+                    self.respond(200, "text/plain; charset=utf-8", body)
             elif path == "/effects":
                 if self.options.user_sessions:
                     self.circus.get("/builds", limit=1, cookie=self.dashboard_cookie())

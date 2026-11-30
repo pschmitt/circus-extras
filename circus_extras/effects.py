@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -30,6 +31,14 @@ from typing import Any
 from urllib.request import Request, urlopen
 
 log = logging.getLogger("circus-effects")
+
+EFFECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,120}")
+REDACTED = "‹redacted›"
+TOKEN_PATTERN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})\b")
+MAX_LOG_BYTES = 16 * 1024 * 1024
+# Timing, dependencies and log availability per commit and effect, published
+# next to the states so the dashboard can show more than a one-line message.
+DETAILS: dict[str, dict[str, dict[str, Any]]] = {}
 
 SIGNATURE_HEADER = "X-Circus-Signature"
 MAX_BODY = 64 * 1024
@@ -163,7 +172,34 @@ def record_success(effect: Effect, changed_dir: Path) -> None:
     atomic_write(changed_dir / f"{effect.name}.json", json.dumps(effect.changed))
 
 
-def write_status(settings: Settings, commit: str, effects: dict[str, tuple[str, str]]) -> None:
+def note(commit: str, name: str, **values: Any) -> None:
+    DETAILS.setdefault(commit, {}).setdefault(name, {}).update(values)
+
+
+def known_details(settings: Settings, commit: str) -> dict[str, dict[str, Any]]:
+    """Details for commit, resumed from its published snapshot after a restart."""
+    if commit not in DETAILS and settings.status_dir is not None:
+        DETAILS[commit] = {}
+        path = settings.status_dir / f"{commit}.json"
+        try:
+            if not path.is_symlink():
+                for effect in json.loads(path.read_text()).get("effects", []):
+                    DETAILS[commit][effect["name"]] = {
+                        key: effect[key] for key in ("started_at", "finished_at", "after", "lock", "log") if key in effect
+                    }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    while len(DETAILS) > 20:
+        DETAILS.pop(next(iter(DETAILS)))
+    return DETAILS.get(commit, {})
+
+
+def write_status(
+    settings: Settings,
+    commit: str,
+    effects: dict[str, tuple[str, str]],
+    known: dict[str, Effect] | None = None,
+) -> None:
     """Write the small, read-only summary consumed by the build dashboard."""
     if settings.status_dir is None:
         return
@@ -175,15 +211,22 @@ def write_status(settings: Settings, commit: str, effects: dict[str, tuple[str, 
         log.warning("refusing to write effect status outside its directory")
         return
     settings.status_dir.chmod(0o750)
+    details = known_details(settings, commit)
+    for name, effect in (known or {}).items():
+        note(commit, name, after=list(effect.after), lock=effect.lock)
     target = settings.status_dir / f"{commit}.json"
     atomic_write(
         target,
         json.dumps(
             {
                 "commit": commit,
+                "repository": settings.repository,
+                "project": settings.project,
+                "branch": settings.branch,
+                "dry_run": settings.dry_run,
                 "updated_at": int(time.time()),
                 "effects": [
-                    {"name": name, "state": state, "message": message}
+                    {"name": name, "state": state, "message": message, **details.get(name, {})}
                     for name, (state, message) in sorted(effects.items())
                 ],
             }
@@ -197,6 +240,100 @@ def write_status(settings: Settings, commit: str, effects: dict[str, tuple[str, 
     )
     for stale in snapshots[10:]:
         stale.unlink(missing_ok=True)
+        logs = settings.status_dir / "logs" / stale.stem
+        if logs.is_dir() and not logs.is_symlink():
+            shutil.rmtree(logs, ignore_errors=True)
+
+
+def secret_values(path: Path | None) -> list[str]:
+    """Every string in the effects secrets file, longest first, for redaction."""
+    if path is None:
+        return []
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, str):
+            if len(value) >= 6:
+                found.add(value)
+                found.update(part for part in value.splitlines() if len(part.strip()) >= 6)
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(data)
+    return sorted(found, key=len, reverse=True)
+
+
+def redact(line: str, secrets: list[str]) -> str:
+    for secret in secrets:
+        if secret in line:
+            line = line.replace(secret, REDACTED)
+    return TOKEN_PATTERN.sub(REDACTED, line)
+
+
+def effect_log_path(settings: Settings, commit: str, name: str) -> Path | None:
+    if settings.status_dir is None or not EFFECT_NAME.fullmatch(name) or not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        return None
+    return settings.status_dir / "logs" / commit / f"{name}.log"
+
+
+def open_log(path: Path) -> Any:
+    """A fresh group-readable log file below the status directory, never through a symlink."""
+    for directory in (path.parent.parent, path.parent):
+        directory.mkdir(exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise OSError(f"refusing to write logs through {directory}")
+        directory.chmod(0o750)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o640)
+    os.fchmod(fd, 0o640)
+    return os.fdopen(fd, "w", encoding="utf-8", buffering=1)
+
+
+def run_logged(cmd: list[str], timeout: float, log_path: Path | None, secrets: list[str]) -> int:
+    """Run cmd like run_group, streaming its redacted output to the journal and a log file."""
+    handle = None
+    if log_path is not None:
+        try:
+            handle = open_log(log_path)
+        except OSError as e:
+            log.warning("cannot write the effect log %s: %s", log_path, e)
+    written = 0
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
+    ) as proc:
+        def pump() -> None:
+            nonlocal written
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                clean = redact(line.rstrip("\n"), secrets)
+                print(clean, file=sys.stderr, flush=True)
+                if handle is None or written > MAX_LOG_BYTES:
+                    continue
+                written += len(clean) + 1
+                try:
+                    handle.write(clean + "\n" if written <= MAX_LOG_BYTES else "… log truncated\n")
+                except (OSError, ValueError):
+                    pass
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        try:
+            proc.wait(timeout=timeout)
+        except BaseException:
+            kill_group(proc.pid)
+            raise
+        finally:
+            reader.join(10)
+            if handle is not None:
+                handle.close()
+    return proc.returncode
 
 
 def atomic_write(target: Path, text: str) -> None:
@@ -242,6 +379,13 @@ def branch_head(repository: str, branch: str) -> str | None:
     return out.split()[0] if out.strip() else None
 
 
+def kill_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # the whole group already exited
+
+
 def run_group(cmd: list[str], timeout: float, *, stdout: int | None = None) -> subprocess.CompletedProcess[str]:
     """Run cmd in its own process group and kill all of it on timeout.
 
@@ -252,7 +396,7 @@ def run_group(cmd: list[str], timeout: float, *, stdout: int | None = None) -> s
         try:
             out, _ = proc.communicate(timeout=timeout)
         except BaseException:
-            os.killpg(proc.pid, signal.SIGKILL)
+            kill_group(proc.pid)
             raise
     return subprocess.CompletedProcess(cmd, proc.returncode, out)
 
@@ -318,7 +462,9 @@ def run_one(settings: Settings, effect: Effect, flake_ref: str, commit: str, che
     if settings.secrets_file:
         cmd += ["--secrets", str(settings.secrets_file)]
     cmd.append(f"{flake_ref}#{effect.name}")
-    return run_group(cmd, 6 * 3600).returncode
+    path = effect_log_path(settings, commit, effect.name)
+    note(commit, effect.name, log=path is not None)
+    return run_logged(cmd, 6 * 3600, path, secret_values(settings.secrets_file))
 
 
 def process(
@@ -348,7 +494,7 @@ def process(
         effects = list_effects(settings, flake_ref)
     if states is None:
         states = {name: ("pending", "Waiting for the effects runner.") for name in effects}
-    write_status(settings, commit, states)
+    write_status(settings, commit, states, effects)
     failed: set[str] = set()
     with tempfile.TemporaryDirectory(prefix="circus-effects-") as tmp:
         checkout = Path(tmp) / "checkout"
@@ -387,6 +533,7 @@ def process(
                 outcome.skipped[name] = f"dependency failed: {', '.join(blocked)}"
                 failed.add(name)
                 states[name] = ("skipped", "An earlier dependency did not succeed.")
+                note(commit, name, finished_at=int(time.time()))
                 write_status(settings, commit, states)
                 if receipt is not None:
                     atomic_write(receipt, json.dumps(states))
@@ -394,6 +541,7 @@ def process(
             if unchanged(effect, settings.changed_dir):
                 outcome.skipped[name] = "when.changed: inputs unchanged"
                 states[name] = ("skipped", "Inputs are unchanged since the last successful run.")
+                note(commit, name, finished_at=int(time.time()))
                 write_status(settings, commit, states)
                 if receipt is not None:
                     atomic_write(receipt, json.dumps(states))
@@ -413,6 +561,7 @@ def process(
                     atomic_write(receipt, json.dumps(states))
                 continue
             states[name] = ("running", "The effects runner started processing this effect.")
+            note(commit, name, started_at=int(time.time()), finished_at=None)
             write_status(settings, commit, states)
             post_status(settings, commit, name, "pending", "running")
             try:
@@ -423,6 +572,7 @@ def process(
                     returncode = run_one(settings, effect, flake_ref, commit, checkout)
             except subprocess.TimeoutExpired:
                 returncode = None
+            note(commit, name, finished_at=int(time.time()))
             if returncode == 0:
                 record_success(effect, settings.changed_dir)
                 outcome.ran.append(name)
@@ -544,7 +694,7 @@ def watch_artifacts(settings: Settings) -> None:
                         for name, state in json.loads(receipt.read_text()).items():
                             if name in states:
                                 states[name] = tuple(state)
-                    write_status(settings, commit, states)
+                    write_status(settings, commit, states, effects)
                     previous = commit
                     retry_at.clear()
                 if retry_phone_effects(states, retry_at, time.monotonic()):

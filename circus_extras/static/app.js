@@ -290,6 +290,15 @@ function renderRepos(repos) {
   $("#chips").replaceChildren(...chips);
 
   view.runs.clear();
+  const sort = $("#repo-sort").value;
+  const latest = repo => repo.runs.at(-1)?.time || 0;
+  const sorters = {
+    name: (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base"}),
+    recent: (a, b) => latest(b) - latest(a),
+    failing: (a, b) => (a.pass_rate ?? 101) - (b.pass_rate ?? 101),
+    slowest: (a, b) => (b.median ?? -1) - (a.median ?? -1),
+  };
+  repos = [...repos].sort((a, b) => (sorters[sort] || sorters.name)(a, b) || sorters.name(a, b));
   const rows = repos.map(repo => {
     const row = el("div", "repo");
     if (!view.evalId && view.repo === repo.id) row.classList.add("current");
@@ -591,19 +600,107 @@ function renderWorkers(workers) {
   }
 }
 
-function renderEffects(runs) {
-  const rows = (runs || []).map(run => {
-    const row = el("div", "effect-run");
-    const head = el("div", "effect-run-head");
-    const group = boardGroups().find(item => item.commit === run.commit);
-    const left = el("span");
-    left.append(commitLink(run.commit, group?.repo_url));
-    if (group) left.append(" ", link(`#eval/${group.id}`, "plain", group.project));
-    head.append(left, el("span", null, ago(run.updated_at)));
-    row.append(head, effectChips(run.effects));
-    return row;
+const EFFECT_STATE = {success: "ok", failed: "fail", running: "run", pending: "queued", skipped: "skip", dry_run: "skip"};
+const EFFECT_LABEL = {success: "succeeded", failed: "failed", running: "running", pending: "pending", skipped: "skipped", dry_run: "dry run"};
+const effectLogs = new Map();   // "commit/name" -> {open, text, at, loading}
+const openPres = new Map();     // log elements kept across refreshes, so scrolling survives
+
+async function loadEffectLog(key, force) {
+  const entry = effectLogs.get(key);
+  if (!entry || entry.loading || (!force && Date.now() - entry.at < 3000)) return;
+  entry.loading = true;
+  try {
+    const response = await fetch(`/effects/${key}/log`, {cache: "no-store"});
+    entry.text = response.ok ? await response.text() : "No log recorded for this effect.";
+  } catch {
+    entry.text = "The log is unavailable.";
+  }
+  entry.at = Date.now();
+  entry.loading = false;
+  const pre = document.querySelector(`pre[data-effect-log="${key}"]`);
+  if (pre) fillEffectLog(pre, entry.text);
+}
+
+function fillEffectLog(pre, text) {
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 24;
+  const lines = text.replace(/\n$/, "").split("\n").map(readable).filter(line => line != null);
+  pre.replaceChildren(...lines.flatMap(line => [el("span", lineClass(line), line), "\n"]));
+  if (atEnd || !pre.dataset.filled) pre.scrollTop = pre.scrollHeight;
+  pre.dataset.filled = "true";
+}
+
+function effectRow(run, effect) {
+  const state = EFFECT_STATE[effect.state] || "skip";
+  const key = `${run.commit}/${effect.name}`;
+  const row = el("div", "effect-row");
+  const pill = el("span", "pill", EFFECT_LABEL[effect.state] || effect.state);
+  pill.dataset.state = state;
+  const main = el("span", "effect-main");
+  main.append(el("span", "effect-name", effect.name));
+  if (effect.message) main.append(el("span", "effect-message", effect.message));
+  if (effect.after?.length) main.append(el("span", "effect-after", `after ${effect.after.join(", ")}`));
+  const duration = el("span", "job-duration");
+  if (effect.state === "running" && effect.started_at) ticker(duration, effect.started_at);
+  else duration.textContent = effect.started_at && effect.finished_at ? human(effect.finished_at - effect.started_at) : "—";
+  const when = el("span", "effect-when", effect.finished_at ? ago(effect.finished_at) : effect.started_at ? `started ${ago(effect.started_at)}` : "");
+  const toggle = el("button", "effect-toggle", effectLogs.get(key)?.open ? "hide log" : "log");
+  toggle.type = "button";
+  toggle.disabled = !effect.log;
+  toggle.title = effect.log ? "Show this effect's output" : "No output recorded (older runs and skipped effects have none)";
+  toggle.addEventListener("click", () => {
+    const entry = effectLogs.get(key) || {open: false, text: "", at: 0};
+    entry.open = !entry.open;
+    effectLogs.set(key, entry);
+    renderEffects(view.data.effect_runs);
+    if (entry.open) loadEffectLog(key, true);
   });
-  $("#effect-list").replaceChildren(...(rows.length ? rows : [el("p", "empty", "No publishing runs recorded.")]));
+  row.append(pill, main, when, duration, toggle);
+  const wrapper = el("div", "effect-item");
+  wrapper.append(row);
+  const entry = effectLogs.get(key);
+  if (entry?.open) {
+    let pre = openPres.get(key);
+    if (!pre) {
+      pre = el("pre", "effect-log");
+      pre.dataset.effectLog = key;
+      pre.tabIndex = 0;
+      fillEffectLog(pre, entry.text || "loading…");
+    }
+    wrapper.append(pre);
+    if (effect.state === "running") loadEffectLog(key, false);
+  }
+  return wrapper;
+}
+
+function renderEffects(runs) {
+  if (currentPage() !== "effects") return;
+  openPres.clear();
+  for (const pre of document.querySelectorAll("pre[data-effect-log]")) openPres.set(pre.dataset.effectLog, pre);
+  const cards = (runs || []).map(run => {
+    const card = el("article", "effect-card");
+    const group = boardGroups().find(item => item.commit === run.commit);
+    const repository = group?.repo_url || (run.repository ? `https://github.com/${run.repository}` : "");
+    const head = el("div", "eval-head");
+    const left = el("span", "head-left");
+    const site = forge(repository);
+    const name = group?.project || run.repository.split("/").pop() || "repository";
+    left.append(site ? external(site.base, "repo-tag", name) : el("span", "repo-tag", name));
+    const subject = group ? subjectOf(group) : null;
+    if (group) left.append(link(`#eval/${group.id}`, "subject plain", subject.text));
+    const counts = {};
+    for (const effect of run.effects) counts[effect.state] = (counts[effect.state] || 0) + 1;
+    left.append(el("span", "effect-summary", Object.entries(counts).map(([state, count]) => `${count} ${EFFECT_LABEL[state] || state}`).join(" · ")));
+    const right = el("span", "head-right");
+    if (run.dry_run) right.append(el("span", "pill", "dry run"));
+    if (run.branch) right.append(site ? external(site.tree(run.branch), "ref", run.branch) : el("span", "ref", run.branch));
+    right.append(commitLink(run.commit, repository), el("span", "eval-meta", ago(run.updated_at)));
+    head.append(left, right);
+    const list = el("div", "effect-list");
+    list.append(...run.effects.map(effect => effectRow(run, effect)));
+    card.append(head, list);
+    return card;
+  });
+  $("#effect-list").replaceChildren(...(cards.length ? cards : [el("p", "empty", "No publishing runs recorded.")]));
 }
 
 const PAGES = ["repos", "workers", "effects"];
@@ -615,7 +712,9 @@ function currentPage() {
 
 function markNav() {
   const current = currentPage();
+  const changed = document.body.dataset.page !== current;
   document.body.dataset.page = current;
+  if (changed && current === "effects" && view.data) renderEffects(view.data.effect_runs);
   for (const anchor of document.querySelectorAll(".nav a")) {
     if (anchor.dataset.nav === current) anchor.setAttribute("aria-current", "page");
     else anchor.removeAttribute("aria-current");
@@ -1090,6 +1189,14 @@ if (matchMedia("(max-width: 760px)").matches) {
   logSection.dataset.open = "false";
   $("#log-toggle").setAttribute("aria-expanded", "false");
 }
+const sortSelect = $("#repo-sort");
+try { sortSelect.value = localStorage.getItem("repo-sort") || "name"; } catch { sortSelect.value = "name"; }
+if (!sortSelect.value) sortSelect.value = "name";
+sortSelect.addEventListener("change", () => {
+  try { localStorage.setItem("repo-sort", sortSelect.value); } catch { /* private mode */ }
+  if (view.data) renderRepos(view.data.repos);
+});
+
 readHash();
 markNav();
 connect();
