@@ -9,8 +9,11 @@ let
   adapter = cfg.autoscaler;
   inherit (adapter) nativeArm;
   comments = cfg.githubComments;
+  statuses = cfg.githubStatuses;
+  cache = cfg.s3Cache;
   webhook = cfg.githubWebhook;
   nativeName = "circus-extras-native-capacity";
+  kvmName = "circus-extras-native-kvm-capacity";
   nativeState = "/run/${nativeName}/overflow.json";
   webhookUser = "circus-extras-github-webhook";
   common = {
@@ -42,6 +45,48 @@ let
       ]
       ++ args
     );
+  capacityService = kind: name: {
+    description = "Reconcile native ${kind} workers for stock Circus";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
+      Type = "oneshot";
+      StateDirectory = name;
+      StateDirectoryMode = "0700";
+      RuntimeDirectory = name;
+      RuntimeDirectoryMode = "0755";
+      RuntimeDirectoryPreserve = "yes";
+      LoadCredential = credentials ++ [
+        "workers:${adapter.workerKeyFile}"
+        "github:${nativeArm.githubTokenFile}"
+      ];
+      ExecStart = lib.escapeShellArgs (
+        [
+          (lib.getExe' cfg.package "circus-native-capacity")
+          "--circus-url"
+          cfg.circusUrl
+          "--api-key-file"
+          "%d/api"
+          "--worker-key-file"
+          "%d/workers"
+          "--github-token-file"
+          "%d/github"
+          "--repository"
+          nativeArm.repository
+          "--workflow"
+          nativeArm.workflow
+          "--directory"
+          "%S/${name}"
+          "--kind"
+          kind
+        ]
+        ++ lib.optionals (kind == "arm") [
+          "--overflow-state"
+          nativeState
+        ]
+      );
+    };
+  };
 in
 {
   options.services.circus-extras = {
@@ -77,6 +122,52 @@ in
       description = "Supplementary group that can read the effect summaries.";
     };
     userSessions = lib.mkEnableOption "dashboard authentication with existing Circus browser sessions";
+
+    githubStatuses = {
+      enable = lib.mkEnableOption "rotating GitHub App commit statuses";
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 8906;
+        description = "Commit status notification receiver on loopback.";
+      };
+      tokenFile = lib.mkOption {
+        type = lib.types.str;
+        description = "Rotating GitHub App installation token.";
+      };
+      tokenGroup = lib.mkOption {
+        type = lib.types.str;
+        description = "Group allowed to read the rotating GitHub token.";
+      };
+    };
+
+    s3Cache = {
+      enable = lib.mkEnableOption "HTTP reads from a private S3 Nix cache";
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 8905;
+        description = "Read-only binary cache on loopback.";
+      };
+      endpoint = lib.mkOption {
+        type = lib.types.str;
+        description = "S3 endpoint of the existing Nix cache.";
+      };
+      bucket = lib.mkOption {
+        type = lib.types.str;
+        description = "S3 bucket serving the Nix cache.";
+      };
+      region = lib.mkOption {
+        type = lib.types.str;
+        description = "S3 region for request signing.";
+      };
+      profile = lib.mkOption {
+        type = lib.types.str;
+        description = "Profile in the AWS shared credentials file.";
+      };
+      credentialsFile = lib.mkOption {
+        type = lib.types.str;
+        description = "AWS shared credentials file with read-only S3 access.";
+      };
+    };
 
     githubWebhook = {
       enable = lib.mkEnableOption "GitHub App webhook routing by repository";
@@ -143,6 +234,7 @@ in
       };
       nativeArm = {
         enable = lib.mkEnableOption "external native ARM scheduling for stock Circus";
+        kvm = lib.mkEnableOption "external native x86 KVM scheduling for stock Circus";
         repository = lib.mkOption {
           type = lib.types.str;
           description = "GitHub repository hosting the trusted native worker workflow.";
@@ -166,7 +258,7 @@ in
 
   config = {
     assertions =
-      lib.optional (webhook.enable || comments.enable || nativeArm.enable) {
+      lib.optional (webhook.enable || comments.enable || statuses.enable || nativeArm.enable) {
         assertion = cfg.apiKeyFile != null;
         message = "The Circus Extras GitHub App services require a read-only Circus API key.";
       }
@@ -192,6 +284,13 @@ in
           };
         };
 
+        ${kvmName} = lib.mkIf (nativeArm.enable && nativeArm.kvm) {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "40s";
+            OnUnitInactiveSec = "25s";
+          };
+        };
         circus-extras-pr-comments = lib.mkIf comments.enable {
           description = "Synchronize Circus pull request status comments";
           wantedBy = [ "timers.target" ];
@@ -203,43 +302,57 @@ in
 
       };
       services = lib.mkMerge [
-        (lib.mkIf nativeArm.enable {
-          ${nativeName} = {
-            description = "Reconcile native ARM workers for stock Circus";
-            after = [ "network-online.target" ];
-            wants = [ "network-online.target" ];
-            serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
-              Type = "oneshot";
-              StateDirectory = nativeName;
-              StateDirectoryMode = "0700";
-              RuntimeDirectory = nativeName;
-              RuntimeDirectoryMode = "0755";
-              RuntimeDirectoryPreserve = "yes";
-              LoadCredential = credentials ++ [
-                "workers:${adapter.workerKeyFile}"
-                "github:${nativeArm.githubTokenFile}"
-              ];
+        (lib.mkIf statuses.enable {
+          circus-extras-github-statuses = common // {
+            description = "GitHub App commit status notifications";
+            serviceConfig = serviceConfig // {
+              LoadCredential = credentials;
+              SupplementaryGroups = [ statuses.tokenGroup ];
               ExecStart = lib.escapeShellArgs [
-                (lib.getExe' cfg.package "circus-native-capacity")
+                (lib.getExe' cfg.package "circus-github-status")
                 "--circus-url"
                 cfg.circusUrl
                 "--api-key-file"
                 "%d/api"
-                "--worker-key-file"
-                "%d/workers"
                 "--github-token-file"
-                "%d/github"
-                "--repository"
-                nativeArm.repository
-                "--workflow"
-                nativeArm.workflow
-                "--directory"
-                "%S/${nativeName}"
-                "--overflow-state"
-                nativeState
+                statuses.tokenFile
+                "--port"
+                (toString statuses.port)
               ];
             };
           };
+        })
+        (lib.mkIf cache.enable {
+          circus-extras-s3-cache = common // {
+            description = "Private S3 Nix binary cache reader";
+            serviceConfig = serviceConfig // {
+              LoadCredential = [ "aws:${cache.credentialsFile}" ];
+              Environment = [
+                "AWS_SHARED_CREDENTIALS_FILE=%d/aws"
+                "AWS_CONFIG_FILE=/dev/null"
+                "AWS_EC2_METADATA_DISABLED=true"
+              ];
+              ExecStart = lib.escapeShellArgs [
+                (lib.getExe' cfg.package "circus-s3-cache")
+                "--endpoint-url"
+                cache.endpoint
+                "--bucket"
+                cache.bucket
+                "--region"
+                cache.region
+                "--profile"
+                cache.profile
+                "--port"
+                (toString cache.port)
+              ];
+            };
+          };
+        })
+        (lib.mkIf nativeArm.enable {
+          ${nativeName} = capacityService "arm" nativeName;
+        })
+        (lib.mkIf (nativeArm.enable && nativeArm.kvm) {
+          ${kvmName} = capacityService "kvm" kvmName;
         })
         (lib.mkIf comments.enable {
           circus-extras-pr-comments = {

@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS circus_extras_scheduler.repositories (
   qemu_arm boolean NOT NULL CHECK (NOT qemu_arm OR native_arm),
   arm_pull_requests boolean NOT NULL CHECK (NOT arm_pull_requests OR native_arm)
 );
+ALTER TABLE circus_extras_scheduler.repositories
+  ADD COLUMN IF NOT EXISTS native_kvm boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS kvm_pull_requests boolean NOT NULL DEFAULT false CHECK (NOT kvm_pull_requests OR native_kvm);
 
 CREATE TABLE IF NOT EXISTS circus_extras_scheduler.approved_pull_requests (
   repository_url text NOT NULL REFERENCES circus_extras_scheduler.repositories ON DELETE CASCADE,
@@ -18,6 +21,47 @@ CREATE TABLE IF NOT EXISTS circus_extras_scheduler.approved_pull_requests (
   commit_hash text NOT NULL CHECK (commit_hash ~ '^[0-9a-f]{40}$'),
   PRIMARY KEY (repository_url, number, commit_hash)
 );
+
+CREATE OR REPLACE FUNCTION circus_extras_scheduler.approve_pull_request(
+  pr_repository text, pr_number integer, pr_commit text
+)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+  INSERT INTO circus_extras_scheduler.approved_pull_requests
+  SELECT repository_url, pr_number, pr_commit
+  FROM circus_extras_scheduler.repositories
+  WHERE lower(repository_url) = pr_repository AND (arm_pull_requests OR kvm_pull_requests)
+  ON CONFLICT DO NOTHING;
+$$;
+
+CREATE OR REPLACE FUNCTION circus_extras_scheduler.close_pull_request(
+  pr_project uuid, pr_number integer, pr_closed_at timestamptz
+)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+  UPDATE public.evaluations e
+  SET status = 'cancelled', error_message = 'GitHub pull request closed'
+  FROM public.jobsets j
+  WHERE e.jobset_id = j.id AND j.project_id = pr_project
+    AND e.pr_number = close_pull_request.pr_number AND e.evaluation_time <= pr_closed_at
+    AND e.status IN ('pending', 'running');
+
+  UPDATE public.builds b
+  SET status = 'cancelled', completed_at = now(), error_message = 'GitHub pull request closed'
+  FROM public.evaluations e JOIN public.jobsets j ON j.id = e.jobset_id
+  WHERE b.evaluation_id = e.id AND j.project_id = pr_project
+    AND e.pr_number = close_pull_request.pr_number AND e.evaluation_time <= pr_closed_at
+    AND b.status IN ('pending', 'running');
+$$;
+
+REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request(text, integer, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION circus_extras_scheduler.arm_assignment()
 RETURNS trigger
@@ -28,13 +72,15 @@ AS $$
 DECLARE
   reserved constant text[] := ARRAY[
     'circus-extras-native-arm', 'circus-extras-qemu-arm',
-    'circus-extras-block-native-arm', 'circus-extras-block-qemu-arm'
+    'circus-extras-block-native-arm', 'circus-extras-block-qemu-arm',
+    'circus-extras-native-kvm', 'circus-extras-block-native-kvm'
   ];
   policy text[];
   native_allowed boolean;
   qemu_allowed boolean;
+  kvm_allowed boolean;
 BEGIN
-  IF NEW.system IS DISTINCT FROM 'aarch64-linux' THEN
+  IF NEW.system IS NULL OR NEW.system NOT IN ('aarch64-linux', 'x86_64-linux') THEN
     RETURN NEW;
   END IF;
 
@@ -44,8 +90,13 @@ BEGIN
            OR r.arm_pull_requests AND approved.number IS NOT NULL
          ),
          r.qemu_arm AND e.source_scope = 'branch:' || j.branch AND
-         e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL
-  INTO native_allowed, qemu_allowed
+         e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL,
+         r.native_kvm AND (
+           e.source_scope = 'branch:' || j.branch AND
+           e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL
+           OR r.kvm_pull_requests AND approved.number IS NOT NULL
+         )
+  INTO native_allowed, qemu_allowed, kvm_allowed
   FROM public.evaluations AS e
   JOIN public.jobsets AS j ON j.id = e.jobset_id
   JOIN public.projects AS p ON p.id = j.project_id
@@ -55,10 +106,16 @@ BEGIN
       AND approved.commit_hash = e.commit_hash
   WHERE e.id = NEW.evaluation_id AND NOT e.hidden AND e.superseded_by IS NULL;
 
-  policy := ARRAY[
-    CASE WHEN native_allowed THEN 'circus-extras-native-arm' ELSE 'circus-extras-block-native-arm' END,
-    CASE WHEN qemu_allowed THEN 'circus-extras-qemu-arm' ELSE 'circus-extras-block-qemu-arm' END
-  ];
+  IF NEW.system = 'aarch64-linux' THEN
+    policy := ARRAY[
+      CASE WHEN native_allowed THEN 'circus-extras-native-arm' ELSE 'circus-extras-block-native-arm' END,
+      CASE WHEN qemu_allowed THEN 'circus-extras-qemu-arm' ELSE 'circus-extras-block-qemu-arm' END
+    ];
+  ELSE
+    policy := ARRAY[
+      CASE WHEN kvm_allowed THEN 'circus-extras-native-kvm' ELSE 'circus-extras-block-native-kvm' END
+    ];
+  END IF;
 
   -- Also retain the blockers in required_features. Stock Circus unions that
   -- floor with feature names read from unbuilt derivations at reservation time.

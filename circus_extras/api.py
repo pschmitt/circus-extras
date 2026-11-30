@@ -95,7 +95,7 @@ def exact_output(circus, project_name, jobset_name, job_name, commit):
     return next((row["build_output_path"] for row in builds if row["build_output_path"]), None)
 
 
-def ready_queue(circus, system, features, scan_limit, target):
+def ready_queue(circus, system, features, scan_limit, target, mandatory=()):
     """Count enough ready, unique derivations to make a scale-up decision."""
     allowed = set(features)
     running = {
@@ -108,7 +108,10 @@ def ready_queue(circus, system, features, scan_limit, target):
         if required is None:
             required = build["required_features"]
         drv = build["drv_path"]
-        if not build["is_aggregate"] and drv not in running and allowed.issuperset(required):
+        if (
+            not build["is_aggregate"] and drv not in running
+            and allowed.issuperset(required) and set(mandatory).issubset(required)
+        ):
             candidates.setdefault(drv, build["id"])
 
     def is_ready(build_id):

@@ -1,6 +1,7 @@
 """Route GitHub App deliveries to Circus's project webhook endpoints."""
 
 from argparse import ArgumentParser
+from datetime import datetime
 from functools import partial
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -89,26 +90,37 @@ class ApprovalStore:
         self.author_file = author_file
         self.psql = psql
 
-    def record(self, payload, slug):
+    def record(self, payload, slug, project):
+        if payload.get("action") == "closed":
+            number = payload.get("number")
+            closed_at = (payload.get("pull_request") or {}).get("closed_at")
+            if type(number) is int and 0 < number <= 2_147_483_647 and closed_at:
+                closed_at = datetime.fromisoformat(closed_at.replace("Z", "+00:00"))
+                if closed_at.tzinfo is not None:
+                    self.run(
+                        "SELECT circus_extras_scheduler.close_pull_request(:'project', :'number', :'closed');",
+                        project=project, number=number, closed=closed_at.isoformat(),
+                    )
+            return
         allowed_authors = json.loads(self.author_file.read_bytes())
         approval = arm_pr_approval(payload, slug, allowed_authors)
         if approval is None:
             return
         number, commit = approval
+        self.run(
+            "SELECT circus_extras_scheduler.approve_pull_request(:'repository', :'number', :'commit');",
+            repository=f"https://github.com/{slug}", number=number, commit=commit,
+        )
+
+    def run(self, sql, **parameters):
+        args = [
+            self.psql, "-X", "--no-password", "--quiet", "--set", "ON_ERROR_STOP=1",
+            "--dbname", self.database,
+        ]
+        for key, value in parameters.items():
+            args.extend(("--set", f"{key}={value}"))
         subprocess.run(
-            [
-                self.psql, "-X", "--no-password", "--quiet", "--set", "ON_ERROR_STOP=1",
-                "--dbname", self.database, "--set", f"repository=https://github.com/{slug}",
-                "--set", f"number={number}", "--set", f"commit={commit}",
-            ],
-            input="""
-                INSERT INTO circus_extras_scheduler.approved_pull_requests
-                SELECT repository_url, :'number'::integer, :'commit'
-                FROM circus_extras_scheduler.repositories
-                WHERE lower(repository_url) = :'repository' AND arm_pull_requests
-                ON CONFLICT DO NOTHING;
-            """,
-            text=True, check=True, timeout=10,
+            args, input=sql, text=True, check=True, timeout=10, stdout=subprocess.DEVNULL,
         )
 
 
@@ -163,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(202)
                 return
             if event == "pull_request" and self.approval_store is not None:
-                self.approval_store.record(payload, slug.casefold())
+                self.approval_store.record(payload, slug.casefold(), project)
             if event == "pull_request" and payload.get("action") == "ready_for_review":
                 if not isinstance(payload.get("pull_request"), dict) or payload["pull_request"].get("draft") is not False:
                     self.respond(202)

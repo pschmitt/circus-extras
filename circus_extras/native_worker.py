@@ -4,7 +4,6 @@ from argparse import ArgumentParser
 from http import HTTPStatus
 import json
 import os
-import re
 import signal
 import subprocess
 from time import monotonic
@@ -13,7 +12,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
 from .api import NoRedirects
-from .native_capacity import ARM_FEATURES, NATIVE_SLOTS, PREFIX
+from .native_capacity import worker_pool
 
 
 IDLE_SECONDS = 15 * 60
@@ -79,17 +78,19 @@ def main():
         parser.error("Expected a fixed HTTPS worker status endpoint")
     if runner.scheme != "circus+tls" or runner.query or runner.fragment or runner.username or not runner.hostname:
         parser.error("Expected a fixed TLS Circus worker endpoint")
-    if not re.fullmatch(re.escape(PREFIX) + r"[0-9a-f]{12}", args.name):
+    pool = worker_pool(args.name)
+    if pool is None:
         parser.error("Invalid native worker name")
     token = os.environ.get("CIRCUS_AGENT_JOIN_TOKEN")
     if not token:
         parser.error("Native worker registration token is unavailable")
     command = [
         args.agent, "--name", args.name, "--runner-url", args.runner_url, "--work-dir",
-        args.work_dir, "--system", "aarch64-linux", "--max-jobs", str(NATIVE_SLOTS),
-        "--mandatory-feature", "circus-extras-native-arm",
+        args.work_dir, "--system", pool.system, "--max-jobs", str(pool.slots),
     ]
-    for feature in ARM_FEATURES:
+    for feature in pool.mandatory:
+        command.extend(["--mandatory-feature", feature])
+    for feature in pool.supported:
         command.extend(["--supported-feature", feature])
     with subprocess.Popen(command) as process:
         try:

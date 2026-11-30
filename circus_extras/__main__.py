@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
-from .native_capacity import PREFIX
+from .native_capacity import worker_pool
 
 
 ASSETS = {
@@ -204,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(401)
             return
         names = query.get("name", [])
-        if len(names) != 1 or not re.fullmatch(re.escape(PREFIX) + r"[0-9a-f]{12}", names[0]):
+        if len(names) != 1 or worker_pool(names[0]) is None:
             self.send_error(400)
             return
         rows = [row for row in assigned_workers(self.circus, self.worker_client)
