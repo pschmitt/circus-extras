@@ -1,0 +1,77 @@
+import unittest
+
+from circus_extras.api import Circus, assigned_workers, ready_queue
+
+
+class FakeCircus(Circus):
+    def __init__(self, pending=(), running=(), dependencies=None, sessions=()):
+        self.rows = {"pending": list(pending), "running": list(running)}
+        self.dependencies = dependencies or {}
+        self.sessions = sessions
+
+    def get(self, path, **params):
+        if path == "/admin/builders/sessions":
+            return self.sessions
+        if path == "/builds":
+            builds = self.rows[params["status"]]
+            if "system" in params:
+                builds = [row for row in builds if row["system"] == params["system"]]
+            start = params["offset"]
+            return {"items": builds[start : start + params["limit"]], "total": len(builds)}
+        build_id = path.split("/")[2]
+        return [{"status": status} for status in self.dependencies.get(build_id, ())]
+
+
+def build(name, *, drv=None, features=(), aggregate=False, machine=None):
+    return {
+        "id": name,
+        "system": "x86_64-linux",
+        "drv_path": drv or name,
+        "required_features": features,
+        "is_aggregate": aggregate,
+        "agent_machine_id": machine,
+    }
+
+
+class PolicyTests(unittest.TestCase):
+    def test_ready_count_ignores_blocked_and_incompatible_work(self):
+        circus = FakeCircus(
+            pending=[
+                build("ready"), build("alias", drv="ready"),
+                build("blocked"), build("needs-kvm", features=("kvm",)),
+                build("aggregate", aggregate=True), build("running-twice", drv="running"),
+            ],
+            running=[build("running")],
+            dependencies={"ready": ("succeeded",), "blocked": ("pending",)},
+        )
+        self.assertEqual(ready_queue(circus, "x86_64-linux", [], 100, 9)[0]["count"], 1)
+
+    def test_assignment_overrides_stale_worker_counter(self):
+        circus = FakeCircus(
+            running=[build("assigned", machine="123")],
+            sessions=[
+                {"machine_id": "123", "name": "one", "current_jobs": 0, "connected": False},
+                {"machine_id": "456", "name": "two", "current_jobs": 0, "connected": True},
+            ],
+        )
+        self.assertEqual(
+            assigned_workers(circus, circus),
+            [
+                {"name": "one", "current_jobs": 1, "status_text": "busy"},
+                {"name": "two", "current_jobs": 0, "status_text": "idle"},
+            ],
+        )
+
+    def test_unknown_assignment_blocks_deletion(self):
+        circus = FakeCircus(running=[build("assigned", machine="missing")])
+        with self.assertRaisesRegex(ValueError, "unknown worker sessions"):
+            assigned_workers(circus, circus)
+
+    def test_complete_inventory_errors_if_truncated(self):
+        circus = FakeCircus(running=[build("one"), build("two")])
+        with self.assertRaisesRegex(ValueError, "complete assignment inventory"):
+            list(circus.builds("running", limit=1, complete=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

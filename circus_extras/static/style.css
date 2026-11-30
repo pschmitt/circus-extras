@@ -1,0 +1,45 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#f5f7fb, #131920);
+  --panel: light-dark(#fff, #1b242e);
+  --ink: light-dark(#19253a, #ecf1f8);
+  --muted: light-dark(#526176, #a9b9cc);
+  --rule: light-dark(#dce3ef, #384858);
+  --accent: light-dark(#2456ac, #8fb8ff);
+  --good: light-dark(#207445, #7ee0a4);
+  --bad: light-dark(#ac3441, #ff9faa);
+  --waiting: light-dark(#78581a, #edc780);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); }
+header, main { max-width: 72rem; margin: auto; padding: 1.5rem clamp(1rem, 4vw, 3rem); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1rem 2rem; }
+h1 { font-size: 1.65rem; letter-spacing: -.045em; margin: 0; }
+h2 { font-size: 1.15rem; margin: .8rem 0; }
+nav { display: flex; gap: 1rem; }
+a { color: var(--accent); text-underline-offset: .2em; }
+nav a { color: var(--muted); }
+nav a[aria-current="page"] { color: var(--ink); font-weight: 650; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+#notice { margin: 0 0 .8rem; color: var(--muted); }
+#notice:empty { display: none; }
+#summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 1px; background: var(--rule); border: 1px solid var(--rule); margin-bottom: 1.5rem; }
+#summary:empty { display: none; }
+.metric { background: var(--panel); padding: .7rem 1rem; display: grid; }
+.metric strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.metric span, small { color: var(--muted); }
+.rows { border-top: 1px solid var(--rule); }
+.row { display: grid; grid-template-columns: minmax(12rem, 2fr) minmax(7rem, .85fr) minmax(6rem, .7fr); gap: .5rem 1rem; padding: .7rem .8rem; border-bottom: 1px solid var(--rule); align-items: center; background: var(--panel); }
+.row span { overflow-wrap: anywhere; }
+.row small { display: block; }
+.state { font-size: .9rem; font-weight: 650; }
+.state[data-state="succeeded"], .state[data-state="idle"] { color: var(--good); }
+.state[data-state*="fail"] { color: var(--bad); }
+.state[data-state="pending"], .state[data-state="running"] { color: var(--waiting); }
+pre { background: #10161d; color: #e4ebf3; border: 1px solid var(--rule); padding: .9rem; max-height: 65vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .84rem/1.45 ui-monospace, monospace; }
+@media (max-width: 37rem) {
+  header, main { padding-block: 1rem; }
+  .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .row > :first-child { grid-column: 1 / -1; }
+}

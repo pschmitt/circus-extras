@@ -1,0 +1,140 @@
+from argparse import ArgumentParser
+from functools import partial
+from hmac import compare_digest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
+
+from .api import Circus, assigned_workers, ready_queue
+
+
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+DASHBOARD_ROUTES = {
+    "/operator/overview",
+    "/operator/projects",
+    "/operator/recent-builds",
+    "/operator/failures",
+}
+BUILD_ROUTE = re.compile(
+    r"/builds/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    r"(?:/(?:dependencies|log(?:/stream)?))?"
+)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def __init__(self, *args, circus, worker_client, options, **kwargs):
+        self.circus = circus
+        self.worker_client = worker_client
+        self.options = options
+        super().__init__(*args, **kwargs)
+
+    def respond(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, data):
+        self.respond(200, "application/json", json.dumps(data).encode())
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        path = url.path
+        try:
+            if path in ASSETS:
+                file, content_type = ASSETS[path]
+                body = (Path(__file__).parent / "static" / file).read_bytes()
+                self.respond(200, content_type, body)
+            elif path in DASHBOARD_ROUTES or BUILD_ROUTE.fullmatch(path):
+                self.proxy(path)
+            elif path in {"/api/v1/operator/queue", "/api/v1/operator/workers"}:
+                self.autoscaler(path, parse_qs(url.query, keep_blank_values=True))
+            else:
+                self.send_error(404)
+        except HTTPError as error:
+            status = 404 if error.code == 404 else 502
+            error.close()
+            self.send_error(status)
+        except (URLError, OSError, ValueError, KeyError):
+            self.send_error(502, "Circus data is unavailable")
+
+    def proxy(self, path):
+        with self.circus.open(path) as response:
+            if path.endswith("/log/stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    for line in response:
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                    pass
+            else:
+                content_type = "text/plain; charset=utf-8" if path.endswith("/log") else "application/json"
+                self.respond(200, content_type, response.read())
+
+    def autoscaler(self, path, query):
+        if self.options.autoscaler_key_file is None:
+            self.send_error(404)
+            return
+        key = Path(self.options.autoscaler_key_file).read_text().strip()
+        supplied = self.headers.get("Authorization", "")
+        if not key or not compare_digest(supplied.encode(), f"Bearer {key}".encode()):
+            self.send_error(401)
+            return
+        if path.endswith("/workers"):
+            self.json(assigned_workers(self.circus, self.worker_client))
+        elif self.options.qemu_overflow:
+            self.json(self.circus.get("/operator/queue"))
+        else:
+            features = [feature for feature in query.get("features", [""])[0].split(",") if feature]
+            self.json(
+                ready_queue(
+                    self.circus,
+                    self.options.system,
+                    features,
+                    self.options.scan_limit,
+                    self.options.ready_target,
+                )
+            )
+
+
+def main():
+    parser = ArgumentParser(description="Read-only Circus dashboard and demand adapter")
+    parser.add_argument("--circus-url", required=True)
+    parser.add_argument("--api-key-file")
+    parser.add_argument("--worker-key-file", help="Admin key for the internal worker inventory only")
+    parser.add_argument("--autoscaler-key-file", help="Enable the local rworker integration")
+    parser.add_argument("--system", default="x86_64-linux")
+    parser.add_argument("--scan-limit", default=100, type=int)
+    parser.add_argument("--ready-target", default=9, type=int)
+    parser.add_argument("--qemu-overflow", action="store_true", help="Use the scheduler's QEMU overflow report")
+    parser.add_argument("--port", default=8900, type=int)
+    options = parser.parse_args()
+    if options.autoscaler_key_file and not options.worker_key_file:
+        parser.error("--autoscaler-key-file requires --worker-key-file")
+    if options.scan_limit < 1 or options.ready_target < 1:
+        parser.error("scan limits must be positive")
+    circus = Circus(options.circus_url, options.api_key_file)
+    worker_client = Circus(options.circus_url, options.worker_key_file)
+    handler = partial(Handler, circus=circus, worker_client=worker_client, options=options)
+    with ThreadingHTTPServer(("127.0.0.1", options.port), handler) as server:
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

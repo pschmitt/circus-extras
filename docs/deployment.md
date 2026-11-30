@@ -1,0 +1,46 @@
+# Deployment
+
+Import the flake's default NixOS module:
+
+```nix
+{
+  imports = [ inputs.circus-extras.nixosModules.default ];
+
+  services.circus-extras = {
+    enable = true;
+    circusUrl = "https://circus.example.com";
+    apiKeyFile = "/run/secrets/circus-extras-viewer";
+  };
+}
+```
+
+The service listens on loopback. Put the dashboard behind an authenticated
+reverse proxy. A dashboard viewer can read any build that the configured
+Circus viewer key can read. Use a viewer key scoped to that dashboard
+audience. The app only proxies the listed dashboard and build routes.
+
+## rworker autoscaler
+
+Set `workerKeyFile` to a separate Circus admin key and
+`autoscalerKeyFile` to a shared bearer key for this service and rworker.
+The admin key is used exclusively for the full builder session inventory.
+The dashboard only sends the viewer key to Circus.
+
+Point rworker's Circus demand URL at the service and set its API key file to
+the shared key. Forward `/api/v1/operator/queue` and
+`/api/v1/operator/workers` if rworker runs on another host. Keep these routes
+on the private network. Use `autoscalerArgs` to pass `--system`,
+`--scan-limit` or `--ready-target`. Set the target one above the rworker
+launch threshold. The adapter's count is sufficient for the launch
+decision and can be smaller than the actual ready queue.
+
+The defaults scan at most 100 pending x86-64 builds. The scan checks each
+candidate's required features and dependencies through the stock API.
+Set a larger scan limit for pools where long queues hide ready jobs.
+The adapter deliberately reports API errors rather than assuming there
+are no assigned jobs. It cannot make the job check and VM removal atomic.
+
+The `--qemu-overflow` mode forwards the queue report from a Circus instance
+with the native-first overflow hook. Stock Circus does not expose that
+report. Run this mode on a separate loopback port if also serving a native
+pool. The two modes share the assigned-worker checks.

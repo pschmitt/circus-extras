@@ -1,0 +1,56 @@
+from functools import partial
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from types import SimpleNamespace
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from circus_extras.__main__ import Handler
+from test_api import FakeCircus, build
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        key_path = Path(temp.name, "adapter-key")
+        key_path.write_text("test-only-key")
+        circus = FakeCircus(pending=[build("ready")])
+        options = SimpleNamespace(
+            autoscaler_key_file=key_path,
+            system="x86_64-linux",
+            scan_limit=100,
+            ready_target=9,
+            qemu_overflow=False,
+        )
+        handler = partial(Handler, circus=circus, worker_client=circus, options=options)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+
+    def test_dashboard_uses_local_static_assets(self):
+        with urlopen(self.url, timeout=2) as response:
+            self.assertIn(b"Circus builds", response.read())
+            self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+
+    def test_queue_requires_the_adapter_key(self):
+        endpoint = self.url + "/api/v1/operator/queue"
+        with self.assertRaises(HTTPError) as result:
+            urlopen(endpoint, timeout=2)
+        self.addCleanup(result.exception.close)
+        self.assertEqual(result.exception.code, 401)
+        request = Request(endpoint, headers={"Authorization": "Bearer test-only-key"})
+        with urlopen(request, timeout=2) as response:
+            self.assertEqual(json.load(response), [{"system": "x86_64-linux", "count": 1}])
+
+    def test_dashboard_does_not_proxy_admin_paths(self):
+        with self.assertRaises(HTTPError) as result:
+            urlopen(self.url + "/admin/builders/sessions", timeout=2)
+        self.addCleanup(result.exception.close)
+        self.assertEqual(result.exception.code, 404)
