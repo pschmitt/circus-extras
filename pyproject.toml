@@ -14,6 +14,8 @@ circus-git-credential = "circus_extras.git_credentials:main"
 circus-github-webhook = "circus_extras.github_webhook:main"
 circus-pr-comments = "circus_extras.pr_comments:main"
 circus-consumer-builds = "circus_extras.consumer_builds:main"
+circus-effects = "circus_extras.effects:main"
+circus-artifact-bridge = "circus_extras.artifact_bridge:main"
 
 [tool.setuptools]
 packages = ["circus_extras"]
