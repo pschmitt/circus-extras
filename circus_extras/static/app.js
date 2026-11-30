@@ -111,6 +111,25 @@ async function display() {
   try {
     if (page === "build") {
       await displayBuild(id, request);
+    } else if (page === "project") {
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid project ID");
+      const builds = await get(`/projects/${id}/builds`);
+      if (request !== navigation) return;
+      summary.replaceChildren();
+      view.replaceChildren(link("All projects", "#projects"), element("h2", "Recent project builds"),
+        builds.length ? rows(builds.map(build => showBuild(build))) : element("p", "No builds."));
+    } else if (page === "effects") {
+      const effects = await get("/effects");
+      if (request !== navigation) return;
+      summary.replaceChildren();
+      const blocks = effects.map(snapshot => {
+        const block = element("section");
+        block.append(element("h2", snapshot.commit.slice(0, 12)), rows(snapshot.effects.map(effect =>
+          row(element("span", effect.name), state(effect.state), element("span")))));
+        return block;
+      });
+      view.replaceChildren(element("h2", "Publishing effects"),
+        ...(blocks.length ? blocks : [element("p", "No effect results.")]));
     } else {
       const data = await get("/operator/overview");
       if (request !== navigation) return;
@@ -127,7 +146,7 @@ async function display() {
       } else if (page === "projects") {
         title = "Projects";
         items = data.projects.map(project => row(
-          element("span", project.name),
+          link(project.name, `#project/${project.id}`),
           state(project.last_eval_status),
           element("small", `${project.queued_jobs} queued`),
         ));

@@ -18,6 +18,8 @@ The service listens on loopback. Put the dashboard behind an authenticated
 reverse proxy. A dashboard viewer can read any build that the configured
 Circus viewer key can read. Use a viewer key scoped to that dashboard
 audience. The app only proxies the listed dashboard and build routes.
+Set `effectsDirectory` and `effectsGroup` to show the publishing service's
+public status snapshots. The dashboard lists the names and states of effects.
 
 ## rworker autoscaler
 

@@ -3,8 +3,8 @@
 
 ## Features
 
-- **Build dashboard** shows recent runs, projects, workers, dependencies and
-  live logs from the Circus API.
+- **Build dashboard** shows recent runs, project history, workers,
+  dependencies, live logs, and publishing status.
 - **Autoscaler adapter** exposes ready demand and assigned jobs to rworker.
   Agents register with Circus directly. rworker owns VM creation and removal.
 - **NixOS module** runs the service on loopback and loads tokens from files.

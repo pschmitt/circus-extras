@@ -30,6 +30,16 @@ in
       default = 8900;
       description = "Port on loopback.";
     };
+    effectsDirectory = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Directory with public publishing-effect summaries.";
+    };
+    effectsGroup = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Supplementary group that can read the effect summaries.";
+    };
     autoscalerArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -57,6 +67,7 @@ in
       wants = [ "network-online.target" ];
       serviceConfig = {
         DynamicUser = true;
+        SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
         LoadCredential =
           lib.optional (cfg.apiKeyFile != null) "api:${cfg.apiKeyFile}"
           ++ lib.optional (cfg.workerKeyFile != null) "workers:${cfg.workerKeyFile}"
@@ -80,6 +91,10 @@ in
           ++ lib.optionals (cfg.autoscalerKeyFile != null) [
             "--autoscaler-key-file"
             "%d/autoscaler"
+          ]
+          ++ lib.optionals (cfg.effectsDirectory != null) [
+            "--effects-directory"
+            cfg.effectsDirectory
           ]
           ++ cfg.autoscalerArgs
         );

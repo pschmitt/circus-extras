@@ -22,10 +22,34 @@ DASHBOARD_ROUTES = {
     "/operator/recent-builds",
     "/operator/failures",
 }
-BUILD_ROUTE = re.compile(
-    r"/builds/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-    r"(?:/(?:dependencies|log(?:/stream)?))?"
-)
+ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
+PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
+
+
+def recent_effects(directory):
+    snapshots = []
+    if directory is None:
+        return snapshots
+    for path in Path(directory).glob("*.json"):
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", path.stem):
+            continue
+        try:
+            if path.is_symlink() or path.stat().st_size > 65_536:
+                continue
+            record = json.loads(path.read_bytes())
+            if record["commit"] != path.stem:
+                continue
+            effects = [
+                {"name": effect["name"][:120], "state": effect["state"][:40]}
+                for effect in record["effects"][:32]
+            ]
+            snapshots.append(
+                {"commit": path.stem, "updated_at": int(record["updated_at"]), "effects": effects}
+            )
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return sorted(snapshots, key=lambda record: record["updated_at"], reverse=True)[:3]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -58,6 +82,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, content_type, body)
             elif path in DASHBOARD_ROUTES or BUILD_ROUTE.fullmatch(path):
                 self.proxy(path)
+            elif PROJECT_ROUTE.fullmatch(path):
+                self.json(self.circus.get(path, limit=50))
+            elif path == "/effects":
+                self.json(recent_effects(self.options.effects_directory))
             elif path in {"/api/v1/operator/queue", "/api/v1/operator/workers"}:
                 self.autoscaler(path, parse_qs(url.query, keep_blank_values=True))
             else:
@@ -123,6 +151,7 @@ def main():
     parser.add_argument("--scan-limit", default=100, type=int)
     parser.add_argument("--ready-target", default=9, type=int)
     parser.add_argument("--qemu-overflow", action="store_true", help="Use the scheduler's QEMU overflow report")
+    parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()
     if options.autoscaler_key_file and not options.worker_key_file:
