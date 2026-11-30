@@ -799,11 +799,7 @@ function renderWorkers(workers) {
   $("#worker-list").replaceChildren(...(online.length ? online.map(workerTile) : [el("p", "empty", "No workers online.")]));
   const details = $("#workers-offline");
   details.hidden = !away.length;
-  details.querySelector("summary").textContent = `${away.length} offline`;
-  if (currentPage() === "workers" && !details.dataset.opened) {
-    details.open = true;
-    details.dataset.opened = "true";
-  }
+  details.querySelector("summary").textContent = `${away.length} offline worker${away.length === 1 ? "" : "s"} (hidden)`;
   if (details.open || !details.dataset.rendered) {
     $("#workers-offline-list").replaceChildren(...away.map(workerTile));
     details.dataset.rendered = "true";
