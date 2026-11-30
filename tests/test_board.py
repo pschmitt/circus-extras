@@ -49,6 +49,10 @@ class BoardCircus:
             }
         if path == f"/projects/{PROJECT}/jobsets":
             return {"items": [{"id": JOBSET, "name": "main"}], "total": 1}
+        if path == "/projects":
+            return {"items": [{"id": PROJECT, "name": "demo", "repository_url": "https://github.com/example/demo"}], "total": 1}
+        if path.startswith("/evaluations/"):
+            return next(row for row in self.evaluations if row["id"] == path.rsplit("/", 1)[1])
         if path == "/evaluations":
             rows = self.evaluations
             if "jobset_id" in params:
@@ -106,6 +110,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual([run["id"] for run in repo["runs"]], ["a", "b", "c"])
         self.assertEqual([run["result"] for run in repo["runs"]], ["ok", "fail", "run"])
         self.assertEqual((repo["median"], repo["pass_rate"]), (130, 50))
+        self.assertEqual((repo["url"], first["repo_url"]), ("https://github.com/example/demo",) * 2)
 
         # Finished evaluations are cached; only the running one is fetched again.
         circus.calls.clear()
@@ -113,6 +118,31 @@ class BoardTests(unittest.TestCase):
         board.snapshot()
         fetched = [params["evaluation_id"] for path, params in circus.calls if path == "/builds"]
         self.assertEqual(sorted(fetched), ["c", "c"])
+
+
+    def test_history_counts_each_commit_once_and_detail_finds_sibling_jobsets(self):
+        circus = BoardCircus()
+        arm = "33333333-3333-3333-3333-333333333333"
+        original = circus.get
+
+        def get(path, cookie=None, **params):
+            if path == f"/projects/{PROJECT}/jobsets":
+                return {"items": [{"id": JOBSET, "name": "main"}, {"id": arm, "name": "main-arm"}], "total": 2}
+            return original(path, cookie=cookie, **params)
+
+        circus.get = get
+        main = evaluation("m")
+        sibling = dict(evaluation("n"), jobset_id=arm, commit_hash=main["commit_hash"])
+        circus.evaluations = [main, sibling]
+        circus.builds = {
+            "m": [build("m1", "succeeded", "2026-11-30T10:00:00Z", "2026-11-30T10:01:00Z")],
+            "n": [build("n1", "failed", "2026-11-30T10:00:00Z", "2026-11-30T10:05:00Z")],
+        }
+        board = Board(circus)
+        runs = board.snapshot()["repos"][0]["runs"]
+        self.assertEqual([(run["result"], run["duration"], run["jobsets"]) for run in runs], [("fail", 300, 2)])
+        detail = board.evaluation_detail("m")
+        self.assertEqual(sorted(row["jobset"] for row in detail), ["main", "main-arm"])
 
 
 class SignedOutCircus:

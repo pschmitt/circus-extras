@@ -99,6 +99,7 @@ class Board:
             known = {row["project_id"] for row in self.jobsets.values()}
             if fresh and {project["id"] for project in projects} <= known:
                 return self.jobsets
+        urls = {row["id"]: row.get("repository_url") or "" for row in self.page("/projects", cookie, 200)}
         jobsets = {}
         for project in projects:
             for row in self.page(f"/projects/{project['id']}/jobsets", cookie, 200):
@@ -106,6 +107,7 @@ class Board:
                     "project_id": project["id"],
                     "project": project["name"],
                     "jobset": row["name"],
+                    "repo_url": urls.get(project["id"], ""),
                 }
         with self.lock:
             self.jobsets = jobsets
@@ -149,6 +151,7 @@ class Board:
             "project_id": owner.get("project_id"),
             "project": owner.get("project", ""),
             "jobset": owner.get("jobset", ""),
+            "repo_url": owner.get("repo_url", ""),
             "pr": row.get("pr_number"),
             "branch": row.get("pr_head_branch") or (row.get("source_scope") or "").removeprefix("branch:"),
             "time": timestamp(row.get("evaluation_time")),
@@ -176,22 +179,34 @@ class Board:
             )
         repos = []
         for project in projects:
-            rows = sorted(by_project.get(project["id"], []), key=lambda row: row["evaluation_time"])[-HISTORY:]
+            # A push is evaluated once per jobset (main, main-arm, ...): one run per commit.
+            commits = {}
+            for row in sorted(by_project.get(project["id"], []), key=lambda row: row["evaluation_time"]):
+                commits.setdefault(row["commit_hash"], []).append(row)
             runs = []
-            for row in rows:
-                summary = self.summary(row, cookie)
+            for commit, group in commits.items():
+                summaries = [self.summary(row, cookie) for row in group]
+                results = {summary["result"] for summary in summaries}
+                if results == {"skip"}:
+                    continue
+                result = next(r for r in ("fail", "run", "ok", "skip") if r in results)
+                durations = [summary["duration"] for summary in summaries]
                 runs.append({
-                    "id": row["id"],
-                    "commit": row["commit_hash"],
-                    "time": timestamp(row["evaluation_time"]),
-                    "result": summary["result"],
-                    "duration": summary["duration"],
+                    "id": group[0]["id"],
+                    "commit": commit,
+                    "time": timestamp(group[0]["evaluation_time"]),
+                    "result": result,
+                    "duration": max(durations) if None not in durations else None,
+                    "jobsets": len(group),
                 })
+            runs = runs[-HISTORY:]
             done = [run for run in runs if run["result"] in {"ok", "fail"}]
             passed = sorted(run["duration"] for run in done if run["result"] == "ok" and run["duration"] is not None)
+            url = next((owner.get("repo_url", "") for owner in jobsets.values() if owner["project_id"] == project["id"]), "")
             repos.append({
                 "id": project["id"],
                 "name": project["name"],
+                "url": url,
                 "runs": runs,
                 "median": passed[len(passed) // 2] if passed else None,
                 "pass_rate": round(100 * sum(run["result"] == "ok" for run in done) / len(done)) if done else None,
@@ -200,6 +215,24 @@ class Board:
         with self.lock:
             self.history = {key: (monotonic(), repos)}
         return repos
+
+    def evaluation_detail(self, evaluation_id, cookie=None):
+        """An evaluation and its sibling jobsets' evaluations of the same commit."""
+        row = self.circus.get(f"/evaluations/{evaluation_id}", cookie=cookie)
+        with self.lock:
+            jobsets = self.jobsets
+        if row["jobset_id"] not in jobsets:
+            overview = self.circus.get("/operator/overview", cookie=cookie)
+            jobsets = self.jobset_map([{"id": r["id"], "name": r["name"]} for r in overview["projects"]], cookie)
+        project = jobsets.get(row["jobset_id"], {}).get("project_id")
+        rows = [row]
+        for jobset_id, owner in jobsets.items():
+            if jobset_id == row["jobset_id"] or owner["project_id"] != project:
+                continue
+            siblings = self.circus.get("/evaluations", cookie=cookie, jobset_id=jobset_id, limit=30)["items"]
+            rows.extend(other for other in siblings
+                        if other["commit_hash"] == row["commit_hash"] and other.get("pr_number") == row.get("pr_number"))
+        return [self.evaluation(other, jobsets, cookie) for other in rows]
 
     def snapshot(self, cookie=None):
         overview = self.circus.get("/operator/overview", cookie=cookie)

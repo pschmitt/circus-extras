@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0c0d0f">
   <title>Circus builds</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.svg?v=clown" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -14,9 +14,15 @@
   <header class="top">
     <div class="wrap bar">
       <a class="brand" href="/#">
-        <img src="/favicon.svg" width="22" height="22" alt="">
+        <img src="/favicon.svg?v=clown" width="22" height="22" alt="">
         circus extras
       </a>
+      <nav class="nav" aria-label="Sections">
+        <a href="#" data-nav="evals">Evaluations</a>
+        <a href="#repos" data-nav="repos">Repositories</a>
+        <a href="#workers" data-nav="workers">Workers</a>
+        <a href="#effects" data-nav="effects">Effects</a>
+      </nav>
       <span class="spacer"></span>
       <span class="live" id="live" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="live-text">connecting</span></span>
     </div>
@@ -61,19 +67,28 @@
           </div>
         </section>
 
-        <section class="panel repos-panel" aria-labelledby="repos-title">
-          <div class="panel-head"><h2 id="repos-title">Repositories</h2><span class="small muted">last 10 evals · click to filter</span></div>
-          <div id="repos"></div>
-        </section>
-
-        <section class="panel" aria-labelledby="workers-title">
-          <div class="panel-head"><h2 id="workers-title">Workers</h2><span id="workers-sum" class="small muted mono"></span></div>
-          <div id="workers"></div>
-        </section>
       </aside>
+    </div>
+
+    <div class="lower">
+      <section id="repos" class="panel repos-panel" aria-labelledby="repos-title">
+        <div class="panel-head"><h2 id="repos-title">Repositories</h2><span class="small muted">last 10 pushes · bar height = duration · click a bar to open it</span></div>
+        <div id="repo-list" class="repo-grid"></div>
+      </section>
+
+      <section id="workers" class="panel workers-panel" aria-labelledby="workers-title">
+        <div class="panel-head"><h2 id="workers-title">Workers</h2><span id="workers-sum" class="small muted mono"></span></div>
+        <div id="worker-list" class="worker-grid"></div>
+        <details id="workers-offline" class="offline" hidden><summary></summary><div id="workers-offline-list" class="worker-grid"></div></details>
+      </section>
+
+      <section id="effects" class="panel effects-panel" aria-labelledby="effects-title">
+        <div class="panel-head"><h2 id="effects-title">Effects</h2><span class="small muted">publishing after successful builds</span></div>
+        <div id="effect-list"></div>
+      </section>
     </div>
   </main>
 
-  <div id="tip" class="tip" role="tooltip" hidden></div>
+  <div id="tip" class="tip" role="dialog" aria-label="Details" hidden></div>
 </body>
 </html>

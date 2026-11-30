@@ -31,6 +31,7 @@ DASHBOARD_ROUTES = {
 ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
 PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
+BOARD_EVALUATION = re.compile(rf"/board/evaluations/({ID})")
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
@@ -111,6 +112,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.board_data())
             elif path == "/board/stream":
                 self.board_stream()
+            elif (match := BOARD_EVALUATION.fullmatch(path)):
+                evaluations = self.board.evaluation_detail(match[1], self.dashboard_cookie())
+                commit = evaluations[0]["commit"]
+                effects = next((row["effects"] for row in recent_effects(self.options.effects_directory)
+                                if row["commit"] == commit), [])
+                self.json({"evaluations": evaluations, "effects": {commit: effects}})
             elif path in DASHBOARD_ROUTES or BUILD_ROUTE.fullmatch(path):
                 self.proxy(path)
             elif PROJECT_ROUTE.fullmatch(path):
@@ -136,10 +143,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def board_data(self):
         data = self.board.snapshot(self.dashboard_cookie())
-        data["effects"] = {
-            snapshot["commit"]: snapshot["effects"]
-            for snapshot in recent_effects(self.options.effects_directory)
-        }
+        runs = recent_effects(self.options.effects_directory)
+        data["effects"] = {snapshot["commit"]: snapshot["effects"] for snapshot in runs}
+        data["effect_runs"] = runs
         return data
 
     def board_stream(self):
