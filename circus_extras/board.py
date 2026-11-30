@@ -348,6 +348,21 @@ class Board:
             })
         return True, workers
 
+    def search(self, query, cookie=None, limit=25):
+        """Builds anywhere in Circus whose job name contains query, newest first."""
+        query = query.strip()[:120]
+        if len(query) < 2:
+            return {"query": query, "jobs": []}
+        rows = self.circus.get("/builds", cookie=cookie, job_name=query, offset=0, limit=limit)["items"]
+        entries = []
+        for row in rows:
+            try:
+                owner = self.owner(row["evaluation_id"], cookie)
+            except (HTTPError, KeyError, ValueError):
+                owner = {"id": row.get("evaluation_id"), "commit": "", "project": "", "jobset": ""}
+            entries.append({"job": job(row), "evaluation": owner})
+        return {"query": query, "jobs": entries}
+
     def log_source(self, build_id, cookie=None):
         """A build whose log covers build_id: itself, or the build that produced its cached output.
 

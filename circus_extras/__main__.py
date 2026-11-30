@@ -160,6 +160,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.board_data())
             elif path == "/board/stream":
                 self.board_stream()
+            elif path == "/board/search":
+                query = parse_qs(url.query).get("q", [""])[0]
+                self.json(self.board.search(query, self.dashboard_cookie()))
             elif (match := BOARD_JOBS.fullmatch(path)):
                 self.json(self.board.jobs(match[1], self.dashboard_cookie()))
             elif (match := LOG_SOURCE.fullmatch(path)):

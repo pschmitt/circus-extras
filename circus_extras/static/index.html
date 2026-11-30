@@ -30,6 +30,10 @@
         <a href="#effects" data-nav="effects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span>Effects</span></a>
       </nav>
       <span class="spacer"></span>
+      <button id="palette-open" class="palette-button" type="button" title="Search (Ctrl K)" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="palette-button-label">Search</span><kbd>Ctrl K</kbd>
+      </button>
       <span class="live" id="live" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="live-text">connecting</span></span>
     </div>
   </header>
@@ -110,5 +114,15 @@
   </main>
 
   <div id="tip" class="tip" role="dialog" aria-label="Details" hidden></div>
+
+  <dialog id="palette" class="palette" aria-label="Search">
+    <div class="palette-input">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="palette-input" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go"
+             placeholder="Jump to an evaluation, job, build log, repository, worker…" aria-label="Search" aria-controls="palette-list">
+    </div>
+    <div class="palette-list" id="palette-list" role="listbox"></div>
+    <footer><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span><span class="palette-tip">Type part of a job name to search every build</span></footer>
+  </dialog>
 </body>
 </html>

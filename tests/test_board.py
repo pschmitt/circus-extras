@@ -72,7 +72,8 @@ class BoardCircus:
             start = params["offset"]
             return {"items": rows[start : start + params["limit"]], "total": len(rows)}
         if path == "/builds" and "evaluation_id" not in params:
-            rows = [row for rows in self.builds.values() for row in rows if params["job_name"] in row["job_name"]]
+            rows = [dict(row, evaluation_id=row.get("evaluation_id", eid)) for eid, rows in self.builds.items()
+                    for row in rows if params["job_name"] in row["job_name"]]
             start = params["offset"]
             return {"items": rows[start : start + params["limit"]], "total": len(rows)}
         if path == "/builds":
@@ -215,6 +216,18 @@ class BoardTests(unittest.TestCase):
         self.assertEqual((arm["status"], arm["jobs"], arm["running"][0]["job"]["id"]), ("busy", 1, "a1"))
         self.assertEqual(arm["running"][0]["evaluation"]["project"], "demo")
         self.assertEqual((x86["status"], x86["running"]), ("offline", []))
+
+
+    def test_search_finds_builds_by_job_name_with_their_evaluation(self):
+        circus = BoardCircus()
+        circus.evaluations = [evaluation("a")]
+        circus.builds = {"a": [build("a1", "succeeded", name="packages.rbw"), build("a2", "failed", name="checks.fmt")]}
+        board = Board(circus)
+        board.snapshot()
+        found = board.search("rbw")
+        self.assertEqual([entry["job"]["id"] for entry in found["jobs"]], ["a1"])
+        self.assertEqual(found["jobs"][0]["evaluation"]["project"], "demo")
+        self.assertEqual(board.search("r")["jobs"], [])
 
 
 class SignedOutCircus:

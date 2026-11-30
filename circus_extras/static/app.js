@@ -1395,6 +1395,218 @@ if (matchMedia("(max-width: 760px)").matches) {
   logSection.dataset.open = "false";
   $("#log-toggle").setAttribute("aria-expanded", "false");
 }
+/* ---------- search palette ---------- */
+
+const paletteDialog = $("#palette");
+const paletteInput = $("#palette-input");
+const palette = {items: [], active: 0, remote: {query: "", jobs: []}, timer: null};
+
+function labelOf(...parts) {
+  const node = el("span");
+  for (const part of parts) {
+    if (part == null || part === "") continue;
+    node.append(typeof part === "string" ? part : part);
+  }
+  return node;
+}
+
+function paletteEntries(query) {
+  const entries = [];
+  const add = (section, mark, label, keywords, run, hint = "") => entries.push({section, mark, label, keywords: keywords.toLowerCase(), run, hint});
+  const go = hash => () => { location.hash = hash; };
+  const data = view.data;
+  for (const [hash, name] of [["#", "Evaluations"], ["#repos", "Repositories"], ["#workers", "Workers"], ["#effects", "Effects"],
+    ["#jobs/fail", "Failed jobs"], ["#jobs/run", "Running jobs"], ["#jobs/queued", "Queued jobs"]]) {
+    add("Go to", "go", labelOf(name), `go page ${name}`, go(hash));
+  }
+  if (!data) return entries;
+  for (const group of boardGroups()) {
+    const subject = subjectOf(group).text;
+    const where = group.pr ? `PR #${group.pr}` : group.branch;
+    add("Evaluations", `s-${group.counts.fail ? "fail" : group.finished ? "ok" : "run"}`,
+      labelOf(el("span", "mono", group.project), " ", subject, el("small", null, ` · ${group.commit.slice(0, 7)} · ${where || ""} · ${ago(group.time)}`)),
+      `eval evaluation ${group.project} ${subject} ${group.commit} ${where || ""} ${group.evaluations.map(row => row.jobset).join(" ")}`,
+      go(`#eval/${group.id}`), `${group.counts.ok}/${group.total}`);
+  }
+  for (const repo of data.repos) {
+    const last = repo.runs.at(-1);
+    add("Repositories", `s-${last?.result || "queued"}`, labelOf(el("span", "mono", repo.name), el("small", null, repo.pass_rate == null ? "" : ` · ${repo.pass_rate}% pass`)),
+      `repo repository project ${repo.name}`, go(`#repo/${repo.id}`), "evaluations");
+    const site = forge(repo.url);
+    if (site) add("Repositories", "go", labelOf("Open ", el("span", "mono", repo.name), " on the forge"), `github forge open ${repo.name}`, () => window.open(site.base, "_blank", "noopener"), "↗");
+  }
+  for (const worker of data.workers) {
+    const busy = worker.running?.length ? ` · ${worker.running.map(entry => entry.job.name).join(", ")}` : "";
+    add("Workers", worker.jobs ? "s-run" : worker.status === "offline" ? "s-skip" : "s-ok",
+      labelOf(el("span", "mono", worker.name), el("small", null, ` · ${worker.system} · ${worker.jobs ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status}${busy}`)),
+      `worker builder ${worker.name} ${worker.system} ${worker.status} ${(worker.running || []).map(entry => entry.job.name).join(" ")}`, go("#workers"));
+  }
+  if (query.length >= 2) {
+    const seen = new Set();
+    const jobEntry = (section, entry) => {
+      if (seen.has(entry.job.id)) return;
+      seen.add(entry.job.id);
+      const {job, evaluation} = entry;
+      add(section, `s-${job.state}`, labelOf(el("span", "mono", job.name), el("small", null, ` · ${[evaluation.project, evaluation.commit?.slice(0, 7), evaluation.jobset].filter(Boolean).join(" · ")}`)),
+        `job build log ${job.name} ${evaluation.project} ${evaluation.commit} ${evaluation.jobset || ""} ${job.system} ${STATE_LABEL[job.state]}`,
+        () => openBuild(entry), STATE_LABEL[job.state]);
+    };
+    for (const [, entry] of view.jobs) jobEntry("Jobs on the board", entry);
+    if (palette.remote.query && query.toLowerCase().includes(palette.remote.query.toLowerCase())) {
+      for (const entry of palette.remote.jobs) jobEntry("Builds in Circus", entry);
+    }
+  }
+  return entries;
+}
+
+function renderPalette() {
+  const query = paletteInput.value.trim();
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const perSection = {};
+  const items = [];
+  for (const item of paletteEntries(query)) {
+    if (!terms.every(term => item.keywords.includes(term))) continue;
+    if (!terms.length && item.section !== "Go to" && item.section !== "Evaluations") continue;
+    perSection[item.section] = (perSection[item.section] || 0) + 1;
+    if (perSection[item.section] > (item.section.startsWith("Jobs") || item.section.startsWith("Builds") ? 25 : 12)) continue;
+    items.push(item);
+  }
+  palette.items = items;
+  palette.active = Math.min(palette.active, Math.max(0, items.length - 1));
+  const list = $("#palette-list");
+  list.replaceChildren();
+  if (!items.length) {
+    list.append(el("div", "palette-empty", query.length >= 2 ? "Nothing matches yet; searching every build…" : "Type a repository, commit, job, worker or page."));
+    return;
+  }
+  let section = null;
+  items.forEach((item, index) => {
+    if (item.section !== section) {
+      section = item.section;
+      list.append(el("div", "palette-section", section));
+    }
+    const node = el("button", "palette-item");
+    node.type = "button";
+    node.id = `palette-item-${index}`;
+    node.setAttribute("role", "option");
+    node.setAttribute("aria-selected", String(index === palette.active));
+    const mark = el("span", `mark ${item.mark}`);
+    node.append(mark, el("span", "text"), el("span", "hint", item.hint));
+    node.querySelector(".text").append(item.label);
+    node.addEventListener("click", () => runPalette(index));
+    node.addEventListener("mousemove", () => {
+      if (palette.active !== index) {
+        palette.active = index;
+        highlightPalette();
+      }
+    });
+    list.append(node);
+  });
+  highlightPalette();
+}
+
+function highlightPalette() {
+  $("#palette-list").querySelectorAll(".palette-item").forEach((node, index) => node.setAttribute("aria-selected", String(index === palette.active)));
+  const active = $(`#palette-item-${palette.active}`);
+  active?.scrollIntoView({block: "nearest"});
+  paletteInput.setAttribute("aria-activedescendant", active ? active.id : "");
+}
+
+function runPalette(index) {
+  const item = palette.items[index];
+  if (!item) return;
+  paletteDialog.close();
+  item.run();
+}
+
+async function searchBuilds(query) {
+  try {
+    const response = await fetch(`/board/search?q=${encodeURIComponent(query)}`, {cache: "no-store"});
+    if (!response.ok) return;
+    const data = await response.json();
+    if (paletteInput.value.trim() !== query) return;
+    palette.remote = {query, jobs: data.jobs};
+    for (const entry of data.jobs) if (!view.jobs.has(entry.job.id)) view.jobs.set(entry.job.id, entry);
+    renderPalette();
+  } catch { /* the remote part is a bonus */ }
+}
+
+function openPalette() {
+  hideTip();
+  palette.active = 0;
+  paletteInput.value = "";
+  renderPalette();
+  if (!paletteDialog.open) paletteDialog.showModal();
+  paletteInput.focus();
+}
+
+$("#palette-open").addEventListener("click", openPalette);
+paletteInput.addEventListener("input", () => {
+  palette.active = 0;
+  renderPalette();
+  clearTimeout(palette.timer);
+  const query = paletteInput.value.trim();
+  if (query.length >= 2) palette.timer = setTimeout(() => searchBuilds(query), 250);
+});
+paletteInput.addEventListener("keydown", event => {
+  if (event.key === "ArrowDown") { event.preventDefault(); palette.active = Math.min(palette.items.length - 1, palette.active + 1); highlightPalette(); }
+  if (event.key === "ArrowUp") { event.preventDefault(); palette.active = Math.max(0, palette.active - 1); highlightPalette(); }
+  if (event.key === "Enter") { event.preventDefault(); runPalette(palette.active); }
+});
+paletteDialog.addEventListener("click", event => { if (event.target === paletteDialog) paletteDialog.close(); });
+document.addEventListener("keydown", event => {
+  const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (paletteDialog.open) paletteDialog.close();
+    else openPalette();
+  } else if (event.key === "/" && !typing && !paletteDialog.open) {
+    event.preventDefault();
+    openPalette();
+  }
+});
+
+// Phones: flick up on the tab bar to open the palette, pull the sheet down to close it.
+{
+  let start = null;
+  const tabs = $(".nav");
+  tabs.addEventListener("touchstart", event => {
+    const touch = event.touches[0];
+    start = event.touches.length === 1 ? {x: touch.clientX, y: touch.clientY} : null;
+  }, {passive: true});
+  tabs.addEventListener("touchend", event => {
+    const touch = event.changedTouches[0];
+    if (!start || !touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    start = null;
+    if (dy < -40 && Math.abs(dy) > 2 * Math.abs(dx)) openPalette();
+  }, {passive: true});
+  tabs.addEventListener("touchcancel", () => { start = null; }, {passive: true});
+}
+{
+  let start = null;
+  let dy = 0;
+  paletteDialog.addEventListener("touchstart", event => {
+    const list = $("#palette-list");
+    start = event.touches.length === 1 && (!list.contains(event.target) || list.scrollTop <= 0) ? event.touches[0].clientY : null;
+    dy = 0;
+  }, {passive: true});
+  paletteDialog.addEventListener("touchmove", event => {
+    if (start === null) return;
+    dy = event.touches[0].clientY - start;
+    paletteDialog.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
+  }, {passive: true});
+  const finish = () => {
+    if (start === null) return;
+    start = null;
+    paletteDialog.style.transform = "";
+    if (dy > 80) paletteDialog.close();
+  };
+  paletteDialog.addEventListener("touchend", finish, {passive: true});
+  paletteDialog.addEventListener("touchcancel", () => { dy = 0; finish(); }, {passive: true});
+}
+
 const sortSelect = $("#repo-sort");
 try { sortSelect.value = localStorage.getItem("repo-sort") || "name"; } catch { sortSelect.value = "name"; }
 if (!sortSelect.value) sortSelect.value = "name";
