@@ -159,7 +159,11 @@ function linkify(text) {
   let last = 0;
   for (const match of text.matchAll(LINKABLE)) {
     parts.push(text.slice(last, match.index));
-    if (match[2]) parts.push(`${match[1]} `, link(`#${match[1] === "build" ? "build" : "eval"}/${match[2]}`, null, match[2]));
+    if (match[2]) {
+      const target = link(`#${match[1] === "build" ? "build" : "eval"}/${match[2]}`, "mono", match[2].slice(0, 8));
+      target.title = match[2];
+      parts.push(`${match[1]} `, target);
+    }
     else parts.push(external(match[0], null, match[0]));
     last = match.index + match[0].length;
   }
