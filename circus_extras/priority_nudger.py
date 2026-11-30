@@ -1,0 +1,156 @@
+"""Give idle x86 builders a bounded share of the upstream dispatch batch."""
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import logging
+from pathlib import Path
+import sqlite3
+from time import time
+from urllib.request import Request
+from uuid import UUID
+
+from .api import Circus
+from .native_capacity import POOLS, worker_pool
+
+
+LOG = logging.getLogger(__name__)
+X86 = "x86_64-linux"
+
+
+def free_slots(worker, running, psi_threshold, now):
+    disabled = worker.get("disabled_until")
+    if (
+        not worker["connected"] or worker.get("revoked_at")
+        or (disabled and datetime.fromisoformat(disabled) > now)
+        or any((worker.get(field) or 0) > psi_threshold for field in (
+            "cpu_psi_avg10", "mem_psi_avg10", "io_psi_avg10",
+        ))
+    ):
+        return 0
+    used = max(worker["current_jobs"], running[worker["machine_id"]])
+    return max(0, worker["max_jobs"] - used)
+
+
+def fits(build, worker):
+    features = build.get("effective_features")
+    if features is None:
+        features = build["required_features"]
+    return set(features) <= set(worker["supported_features"])
+
+
+def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit=500):
+    workers = inventory.get("/admin/builders/sessions/connected")
+    native_arm = [w for w in workers if worker_pool(w["name"]) == POOLS["arm"]]
+    if not native_arm:
+        return 0
+    running = list(circus.builds("running", limit=10_000, complete=True))
+    assignments = Counter(b.get("agent_machine_id") for b in running)
+    now = time()
+    clock = datetime.fromtimestamp(now, timezone.utc)
+    if any(free_slots(w, assignments, psi_threshold, clock) for w in native_arm):
+        return 0
+    slots = [
+        w for w in workers if X86 in w["systems"] and not w["mandatory_features"]
+        for _ in range(free_slots(w, assignments, psi_threshold, clock))
+    ]
+    if not slots:
+        return 0
+
+    # An accepted or ambiguous bump may still be waiting for dispatch.
+    recent = state.execute("SELECT build_id FROM attempts WHERE attempted_at >= ?", (now - 120,))
+    outstanding = {row[0] for row in recent if circus.get(f"/builds/{row[0]}")["status"] == "pending"}
+    budget = min(cap - len(outstanding), len(slots) - len(outstanding))
+    if budget <= 0:
+        return 0
+    seen = {b["drv_path"] for b in running}
+    pending = sorted(
+        circus.builds("pending", system=X86, limit=scan_limit),
+        key=lambda b: (-b["priority"], b["created_at"], b["id"]),
+    )
+
+    changed = checked = 0
+    for build in pending:
+        if changed >= budget or checked >= 64 or not slots:
+            break
+        build_id = str(UUID(build["id"]))
+        drv = build["drv_path"]
+        if build["is_aggregate"] or drv in seen or build["priority"] < 0:
+            continue
+        slot = next((i for i, worker in enumerate(slots) if fits(build, worker)), None)
+        if slot is None:
+            continue
+        if build["priority"] == 0 and state.execute(
+            "SELECT 1 FROM attempts WHERE build_id = ?", (build_id,),
+        ).fetchone():
+            continue
+        checked += 1
+        if any(d["status"] != "succeeded" for d in circus.get(f"/builds/{build_id}/dependencies")):
+            continue
+        slots.pop(slot)
+        seen.add(drv)
+        if build["priority"] != 0:
+            continue
+        current = circus.get(f"/builds/{build_id}")
+        if current["status"] != "pending" or current["priority"] != 0:
+            continue
+        # The API increments priority. Record before sending so an interrupted
+        # response or a service restart cannot cause a second increment.
+        with state:
+            inserted = state.execute(
+                "INSERT OR IGNORE INTO attempts VALUES (?, ?)", (build_id, now),
+            ).rowcount
+        if inserted:
+            bump(build_id)
+            changed += 1
+    return changed
+
+
+def run(circus, inventory, writer, state_dir, psi_threshold):
+    token = writer.key_file.read_text().strip()
+    if not token:
+        raise ValueError("Missing priority API key")
+
+    def bump(build_id):
+        request = Request(
+            f"{writer.url}/builds/{build_id}/bump",
+            headers={"Authorization": f"Bearer {token}"},
+            method="POST",
+        )
+        with writer.opener.open(request, timeout=10):
+            pass
+
+    state = sqlite3.connect(state_dir / "attempts.sqlite3")
+    try:
+        with state:
+            state.execute(
+                "CREATE TABLE IF NOT EXISTS attempts (build_id TEXT PRIMARY KEY, attempted_at REAL NOT NULL)"
+            )
+        changed = nudge(circus, inventory, bump, state, psi_threshold=psi_threshold)
+        if changed:
+            LOG.info("Bumped %d dependency-ready x86 builds", changed)
+    finally:
+        state.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--circus-url", required=True)
+    parser.add_argument("--api-key-file", required=True)
+    parser.add_argument("--worker-key-file", required=True)
+    parser.add_argument("--priority-key-file", required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--psi-threshold", type=float, default=60)
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    run(
+        Circus(args.circus_url, args.api_key_file),
+        Circus(args.circus_url, args.worker_key_file),
+        Circus(args.circus_url, args.priority_key_file),
+        args.state_dir,
+        args.psi_threshold,
+    )
+
+
+if __name__ == "__main__":
+    main()

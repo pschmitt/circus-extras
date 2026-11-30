@@ -12,6 +12,7 @@ let
   statuses = cfg.githubStatuses;
   cache = cfg.s3Cache;
   webhook = cfg.githubWebhook;
+  nudger = cfg.priorityNudger;
   nativeName = "circus-extras-native-capacity";
   kvmName = "circus-extras-native-kvm-capacity";
   nativeState = "/run/${nativeName}/overflow.json";
@@ -214,6 +215,19 @@ in
       };
     };
 
+    priorityNudger = {
+      enable = lib.mkEnableOption "bounded priority steering for idle x86 builders";
+      keyFile = lib.mkOption {
+        type = lib.types.str;
+        description = "Circus API key with the bump-to-front role.";
+      };
+      psiThreshold = lib.mkOption {
+        type = lib.types.number;
+        default = 60;
+        description = "Maximum worker CPU, memory or I/O pressure for steering.";
+      };
+    };
+
     autoscaler = {
       enable = lib.mkEnableOption "the separate Circus autoscaler API";
       port = lib.mkOption {
@@ -271,6 +285,10 @@ in
       ++ lib.optional nativeArm.enable {
         assertion = adapter.enable;
         message = "The native ARM capacity service requires the Circus Extras autoscaler API.";
+      }
+      ++ lib.optional nudger.enable {
+        assertion = cfg.apiKeyFile != null && adapter.enable;
+        message = "Circus priority steering requires read-only API access and the worker inventory.";
       };
     users = lib.mkIf (webhook.enable && webhook.approvalAuthorFile != null) {
       users.${webhookUser} = {
@@ -282,6 +300,14 @@ in
 
     systemd = {
       timers = {
+        circus-extras-priority-nudger = lib.mkIf nudger.enable {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "1min";
+            OnUnitInactiveSec = "30s";
+            AccuracySec = "1s";
+          };
+        };
         ${nativeName} = lib.mkIf nativeArm.enable {
           wantedBy = [ "timers.target" ];
           timerConfig = {
@@ -308,6 +334,37 @@ in
 
       };
       services = lib.mkMerge [
+        (lib.mkIf nudger.enable {
+          circus-extras-priority-nudger = {
+            description = "Steer ready builds toward idle x86 workers";
+            after = [ "circus-server.service" ];
+            serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
+              Type = "oneshot";
+              StateDirectory = "circus-extras-priority-nudger";
+              StateDirectoryMode = "0700";
+              TimeoutStartSec = "45s";
+              LoadCredential = credentials ++ [
+                "workers:${adapter.workerKeyFile}"
+                "priority:${nudger.keyFile}"
+              ];
+              ExecStart = lib.escapeShellArgs [
+                (lib.getExe' cfg.package "circus-priority-nudger")
+                "--circus-url"
+                cfg.circusUrl
+                "--api-key-file"
+                "%d/api"
+                "--worker-key-file"
+                "%d/workers"
+                "--priority-key-file"
+                "%d/priority"
+                "--state-dir"
+                "%S/circus-extras-priority-nudger"
+                "--psi-threshold"
+                (toString nudger.psiThreshold)
+              ];
+            };
+          };
+        })
         (lib.mkIf statuses.enable {
           circus-extras-github-statuses = common // {
             description = "GitHub App commit status notifications";
