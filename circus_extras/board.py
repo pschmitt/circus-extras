@@ -13,6 +13,7 @@ MAX_JOBS = 600
 JOBSET_TTL = 300
 HISTORY_TTL = 60
 OVERVIEW_TTL = 5    # seconds one Circus overview serves every viewer of its kind
+QUICK_TTL = 60      # seconds an overview may be old for the first frame, which the next replaces
 ROLE_TTL = 30       # seconds a session's role is trusted before asking Circus again
 SUMMARY_CACHE = 4096
 LOG_SEARCH = 400
@@ -129,14 +130,16 @@ class Board:
 
         Circus computes it from every build each time, which takes a second warm
         and many cold. Admins also see hidden projects, so they get their own
-        copy; with quick=True an admin may get the non-admin one, a subset.
+        copy. quick=True is for a first frame that the next one replaces: it
+        takes an older overview, and for an admin the non-admin one, a subset.
         """
         admin = self.admin(cookie)
         kinds = (admin, False) if quick and admin else (admin,)
+        fresh = QUICK_TTL if quick else OVERVIEW_TTL
         with self.lock:
             for kind in kinds:
                 cached = self.overviews.get(kind)
-                if cached and monotonic() - cached[0] < OVERVIEW_TTL:
+                if cached and monotonic() - cached[0] < fresh:
                     return cached[1]
         with self.fetching[admin]:
             with self.lock:

@@ -1,5 +1,5 @@
 from threading import Thread
-from time import sleep
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -28,6 +28,7 @@ class OverviewCacheTests(unittest.TestCase):
     def setUp(self):
         self.circus = FakeCircus()
         self.board = Board(self.circus)
+        self.start = monotonic()
 
     def test_viewers_of_one_kind_share_one_fetch(self):
         self.assertEqual(self.board.overview(None), {"by": None})
@@ -62,6 +63,12 @@ class OverviewCacheTests(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(len(self.circus.fetches), 1)
+
+    def test_a_first_frame_takes_an_older_overview(self):
+        self.board.overview(None)
+        with patch("circus_extras.board.monotonic", side_effect=lambda: self.start + 30):
+            self.assertEqual(self.board.overview("user", quick=True), {"by": None})
+            self.assertEqual(self.board.overview("user"), {"by": "user"})
 
     def test_the_shared_overview_expires(self):
         self.board.overview(None)
