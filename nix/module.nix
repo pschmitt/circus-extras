@@ -123,6 +123,16 @@ in
       description = "Supplementary group that can read the effect summaries.";
     };
     userSessions = lib.mkEnableOption "dashboard authentication with existing Circus browser sessions";
+    publicBadges = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Serve README badges at /badge/<repository>.svg, and a link to the
+        repository's evaluations at /badge/<repository>, to anyone. They show
+        only the result of the latest push, read with apiKeyFile.
+      '';
+    };
+
     bumpKeyFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -298,6 +308,10 @@ in
       ++ lib.optional nudger.enable {
         assertion = cfg.apiKeyFile != null && adapter.enable;
         message = "Circus priority steering requires read-only API access and the worker inventory.";
+      }
+      ++ lib.optional cfg.publicBadges {
+        assertion = cfg.apiKeyFile != null;
+        message = "Public badges read Circus with apiKeyFile, never with a visitor's session.";
       }
       ++ lib.optional (cfg.bumpKeyFile != null) {
         assertion = cfg.userSessions;
@@ -513,6 +527,7 @@ in
                   cfg.effectsDirectory
                 ]
                 ++ lib.optional cfg.userSessions "--user-sessions"
+                ++ lib.optional cfg.publicBadges "--public-badges"
                 ++ lib.optionals (cfg.bumpKeyFile != null) [
                   "--bump-key-file"
                   "%d/bump"

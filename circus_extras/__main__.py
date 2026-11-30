@@ -13,6 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
+from .badge import Badges, svg as badge_svg
 from .board import Board
 from .bump import build_to_front, evaluation_to_front, may_bump
 from .native_capacity import worker_pool
@@ -50,11 +51,13 @@ EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za
 EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
+BADGE = re.compile(r"/badge/([A-Za-z0-9._-]{1,100}?)(\.svg)?")
 EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip))?")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
 SESSION_COOKIES = ("circus_user_session", "circus_session")
 STREAM_INTERVAL = 3
 BOARDS = {}
+BADGES = {}
 
 
 def number(value):
@@ -126,6 +129,7 @@ class Handler(BaseHTTPRequestHandler):
         self.bump_client = bump_client
         self.options = options
         self.board = BOARDS.get(id(circus)) or BOARDS.setdefault(id(circus), Board(circus))
+        self.badges = BADGES.get(id(circus)) or BADGES.setdefault(id(circus), Badges(self.board))
         super().__init__(*args, **kwargs)
 
     def respond(self, status, content_type, body):
@@ -140,6 +144,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def json(self, data):
         self.respond(200, "application/json", json.dumps(data).encode())
+
+    def badge(self, name, image):
+        """A repository's latest result, public: the image, or a link to its evaluations."""
+        try:
+            project, result = self.badges.lookup(name)
+        except (HTTPError, URLError, OSError, ValueError, KeyError):
+            project, result = None, "unknown"  # a broken image in a README helps nobody
+        if not image:
+            self.redirect(f"/#repo/{project}" if project else "/")
+            return
+        body = badge_svg("circus", result)
+        self.send_response(200)
+        self.send_header("Content-Type", "image/svg+xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=60")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+        self.end_headers()
+        self.wfile.write(body)
 
     def redirect(self, location):
         self.send_response(302)
@@ -219,6 +242,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.redirect("/#build/" + match[1])
             elif (match := EVALUATION_LINK.fullmatch(path)):
                 self.redirect("/#eval/" + match[1] + (f"/{match[2]}" if match[2] else ""))
+            elif getattr(self.options, "public_badges", False) and (match := BADGE.fullmatch(path)):
+                self.badge(*match.groups())
             elif (match := PROJECT_LINK.fullmatch(path)):
                 self.redirect("/#project/" + match[1])
             elif path in {"/dash", "/simple"}:
@@ -472,6 +497,8 @@ def main():
     parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
     parser.add_argument("--user-sessions", action="store_true", help="Use Circus browser sessions for the dashboard")
     parser.add_argument("--bump-key-file", help="Circus key with the bump-to-front role; lets permitted users bump builds")
+    parser.add_argument("--public-badges", action="store_true",
+                        help="Serve /badge/<repository>.svg to anyone, read with the API key")
     parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()

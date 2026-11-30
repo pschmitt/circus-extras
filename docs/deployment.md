@@ -34,6 +34,17 @@ raises each queued build, and the queued builds it depends on, above the
 highest priority among the newest 2000 queued builds. The dashboard makes
 the bump with the configured key, not with the user's session.
 
+Set `publicBadges` (with `apiKeyFile`) to serve README badges to anyone.
+`/badge/<repository>.svg` shows the result of the latest push to the
+default branches, as on the repositories page: passing, failing, running
+or unknown. `/badge/<repository>` redirects to the repository's
+evaluations. Anyone who knows a repository's name can then see its result,
+so leave this off when names or results of private repositories matter.
+
+```markdown
+[![circus](https://build.example.com/badge/my-repo.svg)](https://build.example.com/badge/my-repo)
+```
+
 ## rworker autoscaler
 
 Enable `autoscaler.enable` to run a separate adapter process. Set
