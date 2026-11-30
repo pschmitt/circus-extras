@@ -23,9 +23,24 @@ def repository_path(path):
     return path.removesuffix(".git").casefold()
 
 
+def nix_access_token(config_file, repository):
+    prefix = f"github.com/{repository}"
+    for line in config_file.read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() != "extra-access-tokens":
+            continue
+        for entry in value.split():
+            scope, _, token = entry.partition("=")
+            if scope.casefold() == prefix:
+                return token
+    return ""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--token-file", type=Path, required=True)
+    credentials = parser.add_mutually_exclusive_group(required=True)
+    credentials.add_argument("--token-file", type=Path)
+    credentials.add_argument("--nix-config-file", type=Path)
     parser.add_argument("--repository", action="append", required=True)
     parser.add_argument("action", choices=("get", "store", "erase"))
     args = parser.parse_args()
@@ -36,11 +51,15 @@ def main():
     if request.get("protocol") != "https" or request.get("host") != "github.com":
         return
     allowed = {repository_path(repo) for repo in args.repository}
-    if repository_path(request.get("path", "")) not in allowed:
+    repository = repository_path(request.get("path", ""))
+    if repository not in allowed:
         return
 
     try:
-        token = args.token_file.read_text().strip()
+        if args.token_file is not None:
+            token = args.token_file.read_text().strip()
+        else:
+            token = nix_access_token(args.nix_config_file, repository)
     except (OSError, UnicodeError):
         return
     if token and token.isascii() and token.isprintable() and not any(c.isspace() for c in token):
