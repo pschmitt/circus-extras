@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
 from .board import Board
+from .bump import build_to_front, evaluation_to_front, may_bump
 from .native_capacity import worker_pool
 
 
@@ -43,6 +44,7 @@ LOG_SOURCE = re.compile(rf"/board/builds/({ID})/log-source")
 BUILD_LOG = re.compile(rf"/builds/({ID})/log")
 LIVE_LOG_IDLE = 2        # seconds of silence that end a snapshot of a live log
 LIVE_LOG_LIMIT = 8 * 1024 * 1024
+BUMP_ROUTE = re.compile(rf"/board/(builds|evaluations)/({ID})/bump")
 BOARD_JOBS = re.compile(r"/board/jobs/(run|queued|fail|ok)")
 EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za-z0-9_.+-]{0,120})/log")
 EFFECT_LOG_TAIL = 512 * 1024
@@ -118,9 +120,10 @@ def effect_log(directory, commit, name):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, circus, worker_client, options, **kwargs):
+    def __init__(self, *args, circus, worker_client, options, bump_client=None, **kwargs):
         self.circus = circus
         self.worker_client = worker_client
+        self.bump_client = bump_client
         self.options = options
         self.board = BOARDS.get(id(circus)) or BOARDS.setdefault(id(circus), Board(circus))
         super().__init__(*args, **kwargs)
@@ -162,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, content_type, body)
             elif path == "/board":
                 self.json(self.board_data())
+            elif path == "/board/me":
+                self.json({"can_bump": self.can_bump()})
             elif path == "/board/stream":
                 self.board_stream()
             elif path == "/board/older":
@@ -226,6 +231,40 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(status)
         except (URLError, OSError, ValueError, KeyError):
             self.send_error(502, "Circus data is unavailable")
+
+    def can_bump(self):
+        if self.bump_client is None:
+            return False
+        try:
+            return may_bump(self.circus, self.dashboard_cookie())
+        except HTTPError as error:
+            error.close()
+            if error.code in {401, 403}:
+                return False
+            raise
+
+    def do_POST(self):
+        match = BUMP_ROUTE.fullmatch(urlsplit(self.path).path)
+        if match is None or self.options.adapter_only:
+            self.send_error(404)
+            return
+        # A custom header cannot be sent cross-site without a CORS preflight,
+        # which this server never grants.
+        if self.headers.get("X-Circus-Extras") != "bump" or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            self.send_error(403)
+            return
+        try:
+            if not self.can_bump():
+                self.send_error(403, "Your Circus account may not bump builds")
+                return
+            move = build_to_front if match[1] == "builds" else evaluation_to_front
+            self.json({"bumped": move(self.circus, self.bump_client, self.dashboard_cookie(), match[2])})
+        except HTTPError as error:
+            status = error.code if error.code in {401, 403, 404} else 502
+            error.close()
+            self.send_error(status)
+        except (URLError, OSError, ValueError, KeyError):
+            self.send_error(502, "Circus is unavailable")
 
     def board_data(self, history=True):
         data = self.board.snapshot(self.dashboard_cookie(), history=history)
@@ -432,6 +471,7 @@ def main():
     parser.add_argument("--native-worker-key-file", type=Path, help="Enable authenticated native worker status")
     parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
     parser.add_argument("--user-sessions", action="store_true", help="Use Circus browser sessions for the dashboard")
+    parser.add_argument("--bump-key-file", help="Circus key with the bump-to-front role; lets permitted users bump builds")
     parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()
@@ -443,11 +483,14 @@ def main():
         parser.error("scan limits must be positive")
     if options.stock_arm_state_file and (options.qemu_overflow or not options.autoscaler_key_file):
         parser.error("--stock-arm-state-file requires the autoscaler and replaces --qemu-overflow")
+    if options.bump_key_file and not options.user_sessions:
+        parser.error("--bump-key-file requires --user-sessions to tell who may bump")
     if options.native_worker_key_file and not options.autoscaler_key_file:
         parser.error("--native-worker-key-file requires the autoscaler worker inventory")
     circus = Circus(options.circus_url, options.api_key_file)
     worker_client = Circus(options.circus_url, options.worker_key_file)
-    handler = partial(Handler, circus=circus, worker_client=worker_client, options=options)
+    bump_client = Circus(options.circus_url, options.bump_key_file) if options.bump_key_file else None
+    handler = partial(Handler, circus=circus, worker_client=worker_client, options=options, bump_client=bump_client)
     with ThreadingHTTPServer(("127.0.0.1", options.port), handler) as server:
         server.serve_forever()
 

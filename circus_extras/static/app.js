@@ -58,6 +58,8 @@ const view = {
   cardFilters: new Map(),  // group key -> job name filter typed into that card
   tipTarget: null,
   tipHover: false,
+  canBump: false,         // the signed-in Circus user may bump builds to the front
+  bumps: new Map(),       // "kind:ids" -> {busy, text} of a bump in flight or just done
 };
 
 function el(tag, className, text) {
@@ -822,6 +824,8 @@ function renderDetail() {
     if (key === filter) tab.setAttribute("aria-current", "true");
     tabs.append(tab);
   }
+  const queued = group.evaluations.filter(evaluation => evaluation.counts.queued).map(evaluation => evaluation.id);
+  if (view.canBump && queued.length) tabs.append(bumpButton("evaluations", queued, "Bump queued to front", "filter bump"));
 
   const multiple = group.evaluations.length > 1;
   const list = el("div", "job-list");
@@ -1532,6 +1536,52 @@ function action(label, onClick) {
   return button;
 }
 
+// Move queued builds (and the queued builds they wait for) to the front of the queue.
+function bumpButton(kind, ids, label, className) {
+  const key = `${kind}:${ids.join(",")}`;
+  const state = view.bumps.get(key);
+  const button = el("button", className, state?.text || label);
+  button.type = "button";
+  button.disabled = Boolean(state);
+  button.title = "Raise these queued builds, and the queued builds they need, above everything else in the queue";
+  button.addEventListener("click", async () => {
+    const show = text => {
+      view.bumps.set(key, {text});
+      button.textContent = text;
+      button.disabled = true;
+    };
+    show("Bumping…");
+    try {
+      let bumped = 0;
+      for (const id of ids) {
+        const response = await fetch(`/board/${kind}/${id}/bump`, {method: "POST", headers: {"X-Circus-Extras": "bump"}});
+        if (!response.ok) throw new Error(response.status === 403 ? "not allowed" : `HTTP ${response.status}`);
+        bumped += (await response.json()).bumped;
+      }
+      show(bumped ? `Bumped ${bumped} to the front` : "Already at the front");
+    } catch (error) {
+      show(`Bump failed: ${error.message}`);
+    }
+    setTimeout(() => {
+      view.bumps.delete(key);
+      if (button.isConnected) {
+        button.textContent = label;
+        button.disabled = false;
+      }
+    }, 4000);
+  });
+  return button;
+}
+
+async function loadPermissions() {
+  try {
+    const response = await fetch("/board/me", {cache: "no-store"});
+    if (!response.ok) return;
+    view.canBump = Boolean((await response.json()).can_bump);
+    render();
+  } catch { /* bumping stays hidden */ }
+}
+
 function tipContent(target) {
   if (target.dataset.build) {
     const entry = view.jobs.get(target.dataset.build);
@@ -1555,6 +1605,7 @@ function tipContent(target) {
       raw.rel = "noopener";
       actions.append(raw);
     }
+    if (job.state === "queued" && view.canBump) actions.append(bumpButton("builds", [job.id], "Bump to front", "tip-action"));
     if (view.evalId !== evaluation.id) actions.append(link(`#eval/${evaluation.id}`, "tip-action", "Evaluation"));
     const site = forge(evaluation.repo_url);
     if (site) actions.append(external(site.commit(evaluation.commit), "tip-action", "Commit ↗"));
@@ -2016,6 +2067,7 @@ readHash();
 renderLoading();
 if (view.evalId) loadDetail(view.evalId);
 connect();
+loadPermissions();
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js", {scope: "/"}).catch(() => { /* installability is optional */ });

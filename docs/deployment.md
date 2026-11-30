@@ -26,6 +26,14 @@ only the Circus session cookies to the read-only API calls. Keep
 `/login` and the identity provider callbacks routed to Circus on the same
 origin. Configure Circus to require authentication for API reads.
 
+With `userSessions` on, set `bumpKeyFile` to a Circus key with the
+`bump-to-front` role to show **Bump to front** buttons: on the evaluation
+page for its queued jobs, and in the card of a queued job. Only users whose
+own Circus role is `admin` or `bump-to-front` see and can use them. A bump
+raises each queued build, and the queued builds it depends on, above the
+highest priority among the newest 2000 queued builds. The dashboard makes
+the bump with the configured key, not with the user's session.
+
 ## rworker autoscaler
 
 Enable `autoscaler.enable` to run a separate adapter process. Set

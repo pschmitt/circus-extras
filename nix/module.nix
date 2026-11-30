@@ -123,6 +123,15 @@ in
       description = "Supplementary group that can read the effect summaries.";
     };
     userSessions = lib.mkEnableOption "dashboard authentication with existing Circus browser sessions";
+    bumpKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Circus API key with the bump-to-front role. Lets signed-in users whose
+        own Circus role is admin or bump-to-front move queued builds to the
+        front from the dashboard. Requires userSessions.
+      '';
+    };
 
     githubStatuses = {
       enable = lib.mkEnableOption "rotating GitHub App commit statuses";
@@ -289,6 +298,10 @@ in
       ++ lib.optional nudger.enable {
         assertion = cfg.apiKeyFile != null && adapter.enable;
         message = "Circus priority steering requires read-only API access and the worker inventory.";
+      }
+      ++ lib.optional (cfg.bumpKeyFile != null) {
+        assertion = cfg.userSessions;
+        message = "Bumping builds from the dashboard requires userSessions to know who may bump.";
       };
     users = lib.mkIf (webhook.enable && webhook.approvalAuthorFile != null) {
       users.${webhookUser} = {
@@ -493,13 +506,17 @@ in
             description = "Circus dashboard";
             serviceConfig = serviceConfig // {
               SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
-              LoadCredential = credentials;
+              LoadCredential = credentials ++ lib.optional (cfg.bumpKeyFile != null) "bump:${cfg.bumpKeyFile}";
               ExecStart = command cfg.port (
                 lib.optionals (cfg.effectsDirectory != null) [
                   "--effects-directory"
                   cfg.effectsDirectory
                 ]
                 ++ lib.optional cfg.userSessions "--user-sessions"
+                ++ lib.optionals (cfg.bumpKeyFile != null) [
+                  "--bump-key-file"
+                  "%d/bump"
+                ]
               );
             };
           };

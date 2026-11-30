@@ -169,6 +169,9 @@ button.cell:hover { transform: scale(1.25); }
 .filter[data-state="fail"] b { color: var(--fail-ink); }
 .filter[data-state="fail"][aria-current="true"] { background: var(--fail); border-color: var(--fail); color: #fff; }
 .filter[data-state="fail"][aria-current="true"] b { color: #fff; }
+.filter.bump { margin-left: auto; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+.filter.bump:disabled { cursor: default; color: var(--muted); }
+.tip-action:disabled { cursor: default; color: var(--muted); }
 .job-list { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
 .job-list .empty { border: 0; border-radius: 0; }
 .job-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 220px) 72px 36px; gap: 4px 16px; align-items: start; padding: 10px 16px; border-bottom: 1px solid var(--raised); }
