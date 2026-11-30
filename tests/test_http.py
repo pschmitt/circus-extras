@@ -29,6 +29,7 @@ class ServerTests(unittest.TestCase):
             ready_target=9,
             qemu_overflow=False,
             stock_arm_state_file=None,
+            native_worker_key_file=None,
             user_sessions=False,
             adapter_only=False,
             exact_output_project=[],
@@ -68,6 +69,22 @@ class ServerTests(unittest.TestCase):
             urlopen(self.url, timeout=2)
         self.addCleanup(result.exception.close)
         self.assertEqual(result.exception.code, 404)
+
+    def test_native_worker_status_is_authenticated_and_scoped_by_name(self):
+        self.options.native_worker_key_file = self.options.autoscaler_key_file
+        name = "circus-native-arm-abcdef012345"
+        self.circus.sessions = [
+            {"machine_id": "native", "name": name, "current_jobs": 1, "connected": True},
+            {"machine_id": "other", "name": "some-other-agent", "current_jobs": 2, "connected": True},
+        ]
+        url = self.url + "/api/v1/operator/native-worker?name=" + name
+        with self.assertRaises(HTTPError) as result:
+            urlopen(url, timeout=2)
+        self.addCleanup(result.exception.close)
+        self.assertEqual(result.exception.code, 401)
+        request = Request(url, headers={"Authorization": "Bearer test-only-key"})
+        with urlopen(request, timeout=2) as response:
+            self.assertEqual(json.load(response), {"current_jobs": 1})
 
     def test_dashboard_forwards_only_circus_session_cookies(self):
         self.options.user_sessions = True

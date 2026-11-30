@@ -1,0 +1,39 @@
+name: Run a native Circus worker
+description: Start a stock Circus agent with two build slots and an idle timeout
+inputs:
+  agent-flake:
+    description: Pinned upstream Circus agent flake installable
+    required: true
+  name:
+    description: Unique worker name assigned by Circus Extras
+    required: true
+  runner-url:
+    description: Trusted Circus RPC endpoint
+    required: true
+  status-url:
+    description: Trusted worker status endpoint
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: agent
+      shell: bash
+      env:
+        AGENT_FLAKE: ${{ inputs.agent-flake }}
+      run: |
+        set -euo pipefail
+        agent="$(nix build --no-link --print-out-paths "$AGENT_FLAKE")/bin/circus-agent"
+        test -x "$agent"
+        printf 'binary=%s\n' "$agent" >> "$GITHUB_OUTPUT"
+    - shell: bash
+      env:
+        AGENT: ${{ steps.agent.outputs.binary }}
+        AGENT_NAME: ${{ inputs.name }}
+        RUNNER_URL: ${{ inputs.runner-url }}
+        STATUS_URL: ${{ inputs.status-url }}
+      run: |
+        set -euo pipefail
+        export PYTHONPATH="$GITHUB_ACTION_PATH/../../.."
+        exec python3 -m circus_extras.native_worker \
+          --agent "$AGENT" --name "$AGENT_NAME" --runner-url "$RUNNER_URL" \
+          --status-url "$STATUS_URL" --work-dir "$RUNNER_TEMP/circus-native-worker"

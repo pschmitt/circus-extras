@@ -16,6 +16,8 @@ circus-pr-comments = "circus_extras.pr_comments:main"
 circus-consumer-builds = "circus_extras.consumer_builds:main"
 circus-effects = "circus_extras.effects:main"
 circus-artifact-bridge = "circus_extras.artifact_bridge:main"
+circus-native-capacity = "circus_extras.native_capacity:main"
+circus-native-worker = "circus_extras.native_worker:main"
 
 [tool.setuptools]
 packages = ["circus_extras"]

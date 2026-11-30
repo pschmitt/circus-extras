@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import subprocess
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -57,10 +58,65 @@ def project_for(circus, slug):
             raise ValueError("Incomplete Circus project list")
 
 
+def arm_pr_approval(payload, slug, allowed_authors):
+    action = payload.get("action")
+    if action not in {"opened", "reopened", "synchronize", "ready_for_review"}:
+        return None
+    try:
+        number = payload["number"]
+        pr = payload["pull_request"]
+        head = pr["head"]
+        base = pr["base"]
+        author_id = pr["user"]["id"]
+    except (KeyError, TypeError):
+        return None
+    if (
+        type(number) is int and 0 < number <= 2_147_483_647
+        and type(author_id) is int and author_id in allowed_authors
+        and pr.get("draft") is False and pr.get("state") == "open"
+        and base.get("ref") == "main"
+        and (base.get("repo") or {}).get("full_name", "").casefold() == slug
+        and (head.get("repo") or {}).get("full_name", "").casefold() == slug
+        and re.fullmatch(r"[0-9a-f]{40}", head.get("sha", ""))
+    ):
+        return number, head["sha"]
+    return None
+
+
+class ApprovalStore:
+    def __init__(self, database, author_file, psql):
+        self.database = database
+        self.author_file = author_file
+        self.psql = psql
+
+    def record(self, payload, slug):
+        allowed_authors = json.loads(self.author_file.read_bytes())
+        approval = arm_pr_approval(payload, slug, allowed_authors)
+        if approval is None:
+            return
+        number, commit = approval
+        subprocess.run(
+            [
+                self.psql, "-X", "--no-password", "--quiet", "--set", "ON_ERROR_STOP=1",
+                "--dbname", self.database, "--set", f"repository=https://github.com/{slug}",
+                "--set", f"number={number}", "--set", f"commit={commit}",
+            ],
+            input="""
+                INSERT INTO circus_extras_scheduler.approved_pull_requests
+                SELECT repository_url, :'number'::integer, :'commit'
+                FROM circus_extras_scheduler.repositories
+                WHERE lower(repository_url) = :'repository' AND arm_pull_requests
+                ON CONFLICT DO NOTHING;
+            """,
+            text=True, check=True, timeout=10,
+        )
+
+
 class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, circus, secret_file, **kwargs):
+    def __init__(self, *args, circus, secret_file, approval_store=None, **kwargs):
         self.circus = circus
         self.secret_file = secret_file
+        self.approval_store = approval_store
         args[0].settimeout(15)
         super().__init__(*args, **kwargs)
 
@@ -106,6 +162,8 @@ class Handler(BaseHTTPRequestHandler):
             if project is None:
                 self.respond(202)
                 return
+            if event == "pull_request" and self.approval_store is not None:
+                self.approval_store.record(payload, slug.casefold())
             if event == "pull_request" and payload.get("action") == "ready_for_review":
                 if not isinstance(payload.get("pull_request"), dict) or payload["pull_request"].get("draft") is not False:
                     self.respond(202)
@@ -126,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         except HTTPError as error:
             error.close()
             self.respond(502)
-        except (URLError, OSError, ValueError, KeyError, TypeError):
+        except (URLError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             self.respond(502)
 
 
@@ -135,11 +193,20 @@ def main():
     parser.add_argument("--circus-url", required=True)
     parser.add_argument("--api-key-file", type=Path, required=True)
     parser.add_argument("--webhook-secret-file", type=Path, required=True)
+    parser.add_argument("--approval-database")
+    parser.add_argument("--approval-author-file", type=Path)
+    parser.add_argument("--psql", default="psql")
     parser.add_argument("--port", type=int, default=8902)
     args = parser.parse_args()
+    if bool(args.approval_database) != bool(args.approval_author_file):
+        parser.error("PR admission requires both a local approval database and an author allowlist")
+    approval_store = None
+    if args.approval_database:
+        approval_store = ApprovalStore(args.approval_database, args.approval_author_file, args.psql)
     handler = partial(
         Handler, circus=Circus(args.circus_url, args.api_key_file),
         secret_file=args.webhook_secret_file,
+        approval_store=approval_store,
     )
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
         server.serve_forever()

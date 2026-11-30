@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import UUID
 
-from circus_extras.github_webhook import APP_PATH, Handler, project_for, signature
+from circus_extras.github_webhook import APP_PATH, Handler, arm_pr_approval, project_for, signature
 
 
 PROJECT = UUID(int=1)
@@ -48,6 +48,21 @@ class StockCircus:
 
 
 class WebhookTest(unittest.TestCase):
+    def test_pr_approval_requires_a_same_repository_non_draft_source(self):
+        repo = {"full_name": "Owner/Repo"}
+        pr = {
+            "user": {"id": 123},
+            "head": {"repo": repo, "sha": "a" * 40},
+            "base": {"repo": repo, "ref": "main"},
+            "draft": False,
+            "state": "open",
+        }
+        payload = {"action": "ready_for_review", "number": 42, "pull_request": pr}
+        self.assertEqual(arm_pr_approval(payload, "owner/repo", {123}), (42, "a" * 40))
+        self.assertIsNone(arm_pr_approval(payload, "owner/repo", {124}))
+        pr["head"]["repo"] = {"full_name": "fork/repo"}
+        self.assertIsNone(arm_pr_approval(payload, "owner/repo", {123}))
+
     def test_routes_signed_events_and_translates_ready_pull_requests(self):
         circus = StockCircus()
         self.assertEqual(project_for(circus, "owner/repo"), PROJECT)

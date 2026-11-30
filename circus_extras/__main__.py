@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
+from .native_capacity import PREFIX
 
 
 ASSETS = {
@@ -90,6 +91,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in {"/api/v1/operator/queue", "/api/v1/operator/workers"}:
                 self.autoscaler(path, parse_qs(url.query, keep_blank_values=True))
+            elif path == "/api/v1/operator/native-worker":
+                self.native_worker(parse_qs(url.query, keep_blank_values=True))
             elif (match := OUTPUT_ROUTE.fullmatch(path)) and match[1] in self.options.exact_output_project:
                 self.output(match.groups(), parse_qs(url.query, keep_blank_values=True))
             elif self.options.adapter_only:
@@ -190,6 +193,27 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
 
+    def native_worker(self, query):
+        key_file = self.options.native_worker_key_file
+        if key_file is None:
+            self.send_error(404)
+            return
+        key = key_file.read_text().strip()
+        supplied = self.headers.get("Authorization", "")
+        if not key or not compare_digest(supplied.encode(), f"Bearer {key}".encode()):
+            self.send_error(401)
+            return
+        names = query.get("name", [])
+        if len(names) != 1 or not re.fullmatch(re.escape(PREFIX) + r"[0-9a-f]{12}", names[0]):
+            self.send_error(400)
+            return
+        rows = [row for row in assigned_workers(self.circus, self.worker_client)
+                if row["name"] == names[0] and row["status_text"] != "offline"]
+        if len(rows) == 1:
+            self.json({"current_jobs": rows[0]["current_jobs"]})
+        else:
+            self.send_error(404)
+
 
 def main():
     parser = ArgumentParser(description="Read-only Circus dashboard and demand adapter")
@@ -203,6 +227,7 @@ def main():
     parser.add_argument("--ready-target", default=9, type=int)
     parser.add_argument("--qemu-overflow", action="store_true", help="Use the scheduler's QEMU overflow report")
     parser.add_argument("--stock-arm-state-file", type=Path, help="Use stock ARM scheduling with the native dispatch receipts")
+    parser.add_argument("--native-worker-key-file", type=Path, help="Enable authenticated native worker status")
     parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
     parser.add_argument("--user-sessions", action="store_true", help="Use Circus browser sessions for the dashboard")
     parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
@@ -216,6 +241,8 @@ def main():
         parser.error("scan limits must be positive")
     if options.stock_arm_state_file and (options.qemu_overflow or not options.autoscaler_key_file):
         parser.error("--stock-arm-state-file requires the autoscaler and replaces --qemu-overflow")
+    if options.native_worker_key_file and not options.autoscaler_key_file:
+        parser.error("--native-worker-key-file requires the autoscaler worker inventory")
     circus = Circus(options.circus_url, options.api_key_file)
     worker_client = Circus(options.circus_url, options.worker_key_file)
     handler = partial(Handler, circus=circus, worker_client=worker_client, options=options)

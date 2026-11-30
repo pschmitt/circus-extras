@@ -7,8 +7,12 @@
 let
   cfg = config.services.circus-extras;
   adapter = cfg.autoscaler;
+  inherit (adapter) nativeArm;
   comments = cfg.githubComments;
   webhook = cfg.githubWebhook;
+  nativeName = "circus-extras-native-capacity";
+  nativeState = "/run/${nativeName}/overflow.json";
+  webhookUser = "circus-extras-github-webhook";
   common = {
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" ];
@@ -85,6 +89,16 @@ in
         type = lib.types.str;
         description = "Shared GitHub App and Circus project webhook signing secret.";
       };
+      approvalAuthorFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "JSON list of GitHub account IDs allowed to use the native ARM PR pool.";
+      };
+      approvalDatabase = lib.mkOption {
+        type = lib.types.str;
+        default = "circus";
+        description = "Local database with the Circus Extras worker policy and a peer role for the webhook user.";
+      };
     };
 
     githubComments = {
@@ -127,108 +141,218 @@ in
           "9"
         ];
       };
+      nativeArm = {
+        enable = lib.mkEnableOption "external native ARM scheduling for stock Circus";
+        repository = lib.mkOption {
+          type = lib.types.str;
+          description = "GitHub repository hosting the trusted native worker workflow.";
+        };
+        workflow = lib.mkOption {
+          type = lib.types.str;
+          default = "circus-native-stock.yml";
+          description = "GitHub Actions workflow file for stock native workers.";
+        };
+        githubTokenFile = lib.mkOption {
+          type = lib.types.str;
+          description = "GitHub App token with Actions write access for the worker workflow.";
+        };
+        workerJoinTokenFile = lib.mkOption {
+          type = lib.types.str;
+          description = "Native pool registration token also used to authenticate worker liveness requests.";
+        };
+      };
     };
   };
 
   config = {
-    assertions = lib.optional (webhook.enable || comments.enable) {
-      assertion = cfg.apiKeyFile != null;
-      message = "The Circus Extras GitHub App services require a read-only Circus API key.";
-    };
-
-    systemd.timers.circus-extras-pr-comments = lib.mkIf comments.enable {
-      description = "Synchronize Circus pull request status comments";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnBootSec = "2min";
-        OnUnitInactiveSec = "45s";
+    assertions =
+      lib.optional (webhook.enable || comments.enable || nativeArm.enable) {
+        assertion = cfg.apiKeyFile != null;
+        message = "The Circus Extras GitHub App services require a read-only Circus API key.";
+      }
+      ++ lib.optional nativeArm.enable {
+        assertion = adapter.enable;
+        message = "The native ARM capacity service requires the Circus Extras autoscaler API.";
       };
+    users = lib.mkIf (webhook.enable && webhook.approvalAuthorFile != null) {
+      users.${webhookUser} = {
+        isSystemUser = true;
+        group = webhookUser;
+      };
+      groups.${webhookUser} = { };
     };
 
-    systemd.services = lib.mkMerge [
-      (lib.mkIf comments.enable {
-        circus-extras-pr-comments = {
+    systemd = {
+      timers = {
+        ${nativeName} = lib.mkIf nativeArm.enable {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "30s";
+            OnUnitInactiveSec = "25s";
+          };
+        };
+
+        circus-extras-pr-comments = lib.mkIf comments.enable {
           description = "Synchronize Circus pull request status comments";
-          after = [ "network-online.target" ];
-          wants = [ "network-online.target" ];
-          serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
-            Type = "oneshot";
-            StateDirectory = "circus-extras-pr-comments";
-            LoadCredential = credentials ++ [ "github:${comments.tokenFile}" ];
-            ExecStart = lib.escapeShellArgs [
-              (lib.getExe' cfg.package "circus-pr-comments")
-              "--circus-url"
-              cfg.circusUrl
-              "--api-key-file"
-              "%d/api"
-              "--github-token-file"
-              "%d/github"
-              "--author"
-              comments.author
-              "--public-url"
-              comments.publicUrl
-              "--state-file"
-              "%S/circus-extras-pr-comments/comments.json"
-            ];
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "2min";
+            OnUnitInactiveSec = "45s";
           };
         };
-      })
-      (lib.mkIf webhook.enable {
-        circus-extras-github-webhook = common // {
-          description = "Circus GitHub App webhook router";
-          serviceConfig = serviceConfig // {
-            LoadCredential = credentials ++ [ "webhook:${webhook.secretFile}" ];
-            ExecStart = lib.escapeShellArgs [
-              (lib.getExe' cfg.package "circus-github-webhook")
-              "--circus-url"
-              cfg.circusUrl
-              "--port"
-              (toString webhook.port)
-              "--api-key-file"
-              "%d/api"
-              "--webhook-secret-file"
-              "%d/webhook"
-            ];
-          };
-        };
-      })
-      (lib.mkIf cfg.enable {
-        circus-extras = common // {
-          description = "Circus dashboard";
-          serviceConfig = serviceConfig // {
-            SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
-            LoadCredential = credentials;
-            ExecStart = command cfg.port (
-              lib.optionals (cfg.effectsDirectory != null) [
-                "--effects-directory"
-                cfg.effectsDirectory
-              ]
-              ++ lib.optional cfg.userSessions "--user-sessions"
-            );
-          };
-        };
-      })
-      (lib.mkIf adapter.enable {
-        circus-extras-autoscaler = common // {
-          description = "Circus autoscaler API";
-          serviceConfig = serviceConfig // {
-            LoadCredential = credentials ++ [
-              "workers:${adapter.workerKeyFile}"
-              "autoscaler:${adapter.keyFile}"
-            ];
-            ExecStart = command adapter.port (
-              [
-                "--adapter-only"
+
+      };
+      services = lib.mkMerge [
+        (lib.mkIf nativeArm.enable {
+          ${nativeName} = {
+            description = "Reconcile native ARM workers for stock Circus";
+            after = [ "network-online.target" ];
+            wants = [ "network-online.target" ];
+            serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
+              Type = "oneshot";
+              StateDirectory = nativeName;
+              StateDirectoryMode = "0700";
+              RuntimeDirectory = nativeName;
+              RuntimeDirectoryMode = "0755";
+              RuntimeDirectoryPreserve = "yes";
+              LoadCredential = credentials ++ [
+                "workers:${adapter.workerKeyFile}"
+                "github:${nativeArm.githubTokenFile}"
+              ];
+              ExecStart = lib.escapeShellArgs [
+                (lib.getExe' cfg.package "circus-native-capacity")
+                "--circus-url"
+                cfg.circusUrl
+                "--api-key-file"
+                "%d/api"
                 "--worker-key-file"
                 "%d/workers"
-                "--autoscaler-key-file"
-                "%d/autoscaler"
-              ]
-              ++ adapter.extraArgs
-            );
+                "--github-token-file"
+                "%d/github"
+                "--repository"
+                nativeArm.repository
+                "--workflow"
+                nativeArm.workflow
+                "--directory"
+                "%S/${nativeName}"
+                "--overflow-state"
+                nativeState
+              ];
+            };
           };
-        };
-      })
-    ];
+        })
+        (lib.mkIf comments.enable {
+          circus-extras-pr-comments = {
+            description = "Synchronize Circus pull request status comments";
+            after = [ "network-online.target" ];
+            wants = [ "network-online.target" ];
+            serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
+              Type = "oneshot";
+              StateDirectory = "circus-extras-pr-comments";
+              LoadCredential = credentials ++ [ "github:${comments.tokenFile}" ];
+              ExecStart = lib.escapeShellArgs [
+                (lib.getExe' cfg.package "circus-pr-comments")
+                "--circus-url"
+                cfg.circusUrl
+                "--api-key-file"
+                "%d/api"
+                "--github-token-file"
+                "%d/github"
+                "--author"
+                comments.author
+                "--public-url"
+                comments.publicUrl
+                "--state-file"
+                "%S/circus-extras-pr-comments/comments.json"
+              ];
+            };
+          };
+        })
+        (lib.mkIf webhook.enable {
+          circus-extras-github-webhook = common // {
+            description = "Circus GitHub App webhook router";
+            serviceConfig =
+              serviceConfig
+              // lib.optionalAttrs (webhook.approvalAuthorFile != null) {
+                DynamicUser = false;
+                User = webhookUser;
+              }
+              // {
+                LoadCredential =
+                  credentials
+                  ++ [ "webhook:${webhook.secretFile}" ]
+                  ++ lib.optional (webhook.approvalAuthorFile != null) "authors:${webhook.approvalAuthorFile}";
+                ExecStart = lib.escapeShellArgs (
+                  [
+                    (lib.getExe' cfg.package "circus-github-webhook")
+                    "--circus-url"
+                    cfg.circusUrl
+                    "--port"
+                    (toString webhook.port)
+                    "--api-key-file"
+                    "%d/api"
+                    "--webhook-secret-file"
+                    "%d/webhook"
+                  ]
+                  ++ lib.optionals (webhook.approvalAuthorFile != null) [
+                    "--approval-database"
+                    webhook.approvalDatabase
+                    "--approval-author-file"
+                    "%d/authors"
+                    "--psql"
+                    (lib.getExe' config.services.postgresql.package "psql")
+                  ]
+                );
+              };
+          };
+        })
+        (lib.mkIf cfg.enable {
+          circus-extras = common // {
+            description = "Circus dashboard";
+            serviceConfig = serviceConfig // {
+              SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
+              LoadCredential = credentials;
+              ExecStart = command cfg.port (
+                lib.optionals (cfg.effectsDirectory != null) [
+                  "--effects-directory"
+                  cfg.effectsDirectory
+                ]
+                ++ lib.optional cfg.userSessions "--user-sessions"
+              );
+            };
+          };
+        })
+        (lib.mkIf adapter.enable {
+          circus-extras-autoscaler = common // {
+            description = "Circus autoscaler API";
+            serviceConfig = serviceConfig // {
+              LoadCredential =
+                credentials
+                ++ [
+                  "workers:${adapter.workerKeyFile}"
+                  "autoscaler:${adapter.keyFile}"
+                ]
+                ++ lib.optional nativeArm.enable "native:${nativeArm.workerJoinTokenFile}";
+              ExecStart = command adapter.port (
+                [
+                  "--adapter-only"
+                  "--worker-key-file"
+                  "%d/workers"
+                  "--autoscaler-key-file"
+                  "%d/autoscaler"
+                ]
+                ++ lib.optionals nativeArm.enable [
+                  "--native-worker-key-file"
+                  "%d/native"
+                  "--stock-arm-state-file"
+                  nativeState
+                ]
+                ++ adapter.extraArgs
+              );
+            };
+          };
+        })
+      ];
+    };
   };
 }
