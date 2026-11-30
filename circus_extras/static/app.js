@@ -506,10 +506,142 @@ function groupCard(group, effects, {target, filter} = {}) {
   return card;
 }
 
+/* ---------- repository picker in the title ---------- */
+
+const scopeMenu = el("div", "scope-menu");
+scopeMenu.hidden = true;
+scopeMenu.setAttribute("role", "dialog");
+scopeMenu.setAttribute("aria-label", "Choose a repository");
+const scopeInput = el("input");
+scopeInput.type = "search";
+scopeInput.placeholder = "find a repository…";
+scopeInput.autocomplete = "off";
+scopeInput.spellcheck = false;
+scopeInput.setAttribute("aria-label", "Find a repository");
+const scopeList = el("div", "scope-list");
+scopeList.setAttribute("role", "listbox");
+scopeMenu.append(scopeInput, scopeList);
+document.body.append(scopeMenu);
+const scope = {active: 0, options: []};
+
+function scopeButton(label) {
+  const button = el("button", "scope-button");
+  button.type = "button";
+  button.id = "scope-button";
+  button.setAttribute("aria-haspopup", "listbox");
+  button.setAttribute("aria-expanded", String(!scopeMenu.hidden));
+  button.append(el("span", null, label));
+  const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  chevron.setAttribute("viewBox", "0 0 24 24");
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.innerHTML = '<path d="m6 9 6 6 6-6"/>';
+  button.append(chevron);
+  button.addEventListener("click", event => {
+    event.stopPropagation();
+    if (scopeMenu.hidden) openScope();
+    else closeScope();
+  });
+  if (!scopeMenu.hidden) requestAnimationFrame(placeScope);
+  return button;
+}
+
+function scopeOptions() {
+  const counts = new Map();
+  for (const group of boardGroups()) counts.set(group.project_id, (counts.get(group.project_id) || 0) + 1);
+  const repos = [...(view.data?.repos || [])].sort((a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base"}));
+  const query = scopeInput.value.trim().toLowerCase();
+  const options = [{id: null, name: "All repositories", result: null, count: boardGroups().length}];
+  for (const repo of repos) {
+    options.push({id: repo.id, name: repo.name, result: repo.runs.at(-1)?.result || "queued",
+      time: repo.runs.at(-1)?.time, rate: repo.pass_rate, count: counts.get(repo.id) || 0});
+  }
+  return options.filter(option => !query || option.name.toLowerCase().includes(query));
+}
+
+function renderScope() {
+  scope.options = scopeOptions();
+  scope.active = Math.min(scope.active, Math.max(0, scope.options.length - 1));
+  scopeList.replaceChildren(...(scope.options.length ? scope.options.map((option, index) => {
+    const item = el("button", "scope-item");
+    item.type = "button";
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", String(index === scope.active));
+    if (option.id === view.repo) item.classList.add("current");
+    const mark = el("span", option.id ? `mark s-${option.result}` : "mark all");
+    const name = el("span", "scope-name", option.name);
+    const meta = el("span", "scope-meta");
+    if (option.id) meta.append([option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
+    const count = el("span", "scope-count", option.count ? String(option.count) : "");
+    count.title = "evaluations on the board";
+    item.append(mark, name, meta, count);
+    item.addEventListener("click", () => chooseScope(index));
+    item.addEventListener("mousemove", () => {
+      if (scope.active !== index) {
+        scope.active = index;
+        highlightScope();
+      }
+    });
+    return item;
+  }) : [el("div", "scope-empty", "No repository matches.")]));
+}
+
+function highlightScope() {
+  scopeList.querySelectorAll(".scope-item").forEach((node, index) => node.setAttribute("aria-selected", String(index === scope.active)));
+  scopeList.querySelectorAll(".scope-item")[scope.active]?.scrollIntoView({block: "nearest"});
+}
+
+function placeScope() {
+  const button = $("#scope-button");
+  if (!button) return closeScope();
+  const box = button.getBoundingClientRect();
+  const width = Math.min(380, innerWidth - 16);
+  scopeMenu.style.width = `${width}px`;
+  scopeMenu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+  scopeMenu.style.top = `${box.bottom + 6}px`;
+  button.setAttribute("aria-expanded", "true");
+}
+
+function openScope() {
+  hideTip();
+  scopeInput.value = "";
+  scope.active = Math.max(0, scopeOptions().findIndex(option => option.id === view.repo));
+  renderScope();
+  scopeMenu.hidden = false;
+  placeScope();
+  highlightScope();
+  scopeInput.focus({preventScroll: true});
+}
+
+function closeScope() {
+  scopeMenu.hidden = true;
+  $("#scope-button")?.setAttribute("aria-expanded", "false");
+}
+
+function chooseScope(index) {
+  const option = scope.options[index];
+  if (!option) return;
+  closeScope();
+  if (location.hash.startsWith("#jobs") || location.hash.startsWith("#eval")) location.hash = option.id ? `#repo/${option.id}` : "#";
+  else pickRepo(option.id);
+}
+
+scopeInput.addEventListener("input", () => { scope.active = 0; renderScope(); });
+scopeInput.addEventListener("keydown", event => {
+  if (event.key === "ArrowDown") { event.preventDefault(); scope.active = Math.min(scope.options.length - 1, scope.active + 1); highlightScope(); }
+  if (event.key === "ArrowUp") { event.preventDefault(); scope.active = Math.max(0, scope.active - 1); highlightScope(); }
+  if (event.key === "Enter") { event.preventDefault(); chooseScope(scope.active); }
+  if (event.key === "Escape") { event.preventDefault(); closeScope(); $("#scope-button")?.focus(); }
+});
+document.addEventListener("click", event => {
+  if (!scopeMenu.hidden && !scopeMenu.contains(event.target) && !event.target.closest("#scope-button")) closeScope();
+});
+addEventListener("resize", () => { if (!scopeMenu.hidden) placeScope(); });
+addEventListener("scroll", () => { if (!scopeMenu.hidden) placeScope(); }, {passive: true});
+
 function renderBoard() {
   const groups = boardGroups().filter(group => !view.repo || group.project_id === view.repo);
   const repo = view.data.repos.find(row => row.id === view.repo);
-  $("#evals-title").replaceChildren("Evaluations ", el("span", "muted", `· ${repo ? repo.name : view.repo ? "filtered" : "all repositories"}`));
+  $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories"));
   const target = currentTarget();
   const effects = view.data.effects || {};
   const cards = groups.map(group => groupCard(group, effects, {target}));
@@ -833,6 +965,7 @@ function render() {
 
 function renderPage() {
   const data = view.data;
+  if (!scopeMenu.hidden) renderScope();
   indexJobs();
   renderTotals(data.totals);
   renderRepos(data.repos);
