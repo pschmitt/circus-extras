@@ -79,10 +79,6 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 .stat[data-tone="fail"] strong { color: var(--fail-ink); }
 .stat[data-tone="run"] strong { color: var(--run); }
 
-/* repo chips (narrow screens) */
-.chips { display: none; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; }
-.chip { flex: none; height: 36px; padding: 0 14px; border-radius: 999px; font-size: 0.8125rem; font-weight: 500; border: 1px solid #2a2d33; background: var(--panel); color: #b8bac2; }
-.chip[aria-pressed="true"] { background: var(--ink-strong); color: var(--bg); border-color: var(--ink-strong); }
 
 /* layout: evaluations + sticky full-height log */
 .layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
@@ -402,7 +398,6 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur
 
 /* one page per nav entry */
 body:not([data-page="evals"]) #totals,
-body:not([data-page="evals"]) #chips,
 body:not([data-page="evals"]) .layout { display: none; }
 body[data-page="evals"] .lower { display: none; }
 body:not([data-page="evals"]) .lower { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
@@ -436,7 +431,6 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .stat { padding: 10px 12px; border-bottom: 1px solid var(--rule-soft); }
   .stat strong { font-size: 1.125rem; }
   .stat small { display: none; }
-  .chips { display: flex; }
   .legend { display: none; }
   .side { position: static; flex-basis: 100%; }
   .eval { padding: 14px; }
@@ -496,11 +490,11 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
 .scope-menu:not([hidden]) { animation: pop-in .16s ease-out; transform-origin: top left; }
 dialog.palette[open] { animation: pop-in .18s cubic-bezier(.2, .7, .3, 1); }
 dialog.palette[open]::backdrop { animation: fade-in .18s ease-out; }
-.filter, .chip, .back, .palette-button, .tip-action, .scope-button { transition: color .15s, background-color .15s, border-color .15s; }
+.filter, .back, .palette-button, .tip-action, .scope-button { transition: color .15s, background-color .15s, border-color .15s; }
 .job-row, .worker-item, .scope-item, .palette-item { transition: background-color .12s; }
 .job-name, a.subject, a.repo-name, .jobset-name, .worker-job { transition: color .12s; }
 .card-filter input, .scope-menu input { transition: border-color .15s, box-shadow .15s; }
-.tip-action:active, .filter:active, .chip:active, .palette-button:active { transform: translateY(1px); }
+.tip-action:active, .filter:active, .palette-button:active { transform: translateY(1px); }
 
 /* touch screens: a tap must not leave hover underlines behind */
 @media (hover: none) {

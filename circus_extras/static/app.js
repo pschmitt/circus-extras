@@ -362,19 +362,9 @@ function renderTotals(totals) {
 function renderRepos(repos) {
   if (!repos) {
     // The first frame comes without history; it follows a few seconds later.
-    $("#chips").replaceChildren();
     $("#repo-list").replaceChildren(loadingNote("Loading repository history…"));
     return;
   }
-  const chips = [{id: null, name: "All"}, ...repos].map(repo => {
-    const chip = el("button", "chip", repo.name);
-    chip.type = "button";
-    chip.setAttribute("aria-pressed", String(!view.evalId && view.repo === repo.id));
-    chip.addEventListener("click", () => pickRepo(repo.id));
-    return chip;
-  });
-  $("#chips").replaceChildren(...chips);
-
   view.runs.clear();
   const sort = $("#repo-sort").value;
   const latest = repo => repo.runs.at(-1)?.time || 0;
