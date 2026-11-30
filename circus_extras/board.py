@@ -1,0 +1,235 @@
+"""Aggregate the stock Circus API into one dashboard snapshot."""
+
+from datetime import datetime
+import re
+from threading import Lock
+from time import monotonic
+
+EVALUATIONS = 8
+HISTORY = 10
+MAX_JOBS = 600
+JOBSET_TTL = 300
+HISTORY_TTL = 60
+SUMMARY_CACHE = 4096
+
+OK = {"succeeded"}
+WAITING = {"pending", "running"}
+SKIPPED = {"cancelled", "aborted"}
+
+
+def timestamp(value):
+    """Parse an RFC 3339 timestamp from Circus into epoch seconds."""
+    if not value:
+        return None
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value.replace("Z", "+00:00"))
+    return datetime.fromisoformat(value).timestamp()
+
+
+def state(status):
+    status = (status or "").lower()
+    if status in OK:
+        return "ok"
+    if status in WAITING:
+        return "run" if status == "running" else "queued"
+    if status in SKIPPED:
+        return "skip"
+    return "fail"
+
+
+def job(build):
+    return {
+        "id": build["id"],
+        "name": build["job_name"],
+        "status": build["status"],
+        "state": state(build["status"]),
+        "system": build.get("system") or "",
+        "started": timestamp(build.get("started_at")),
+        "completed": timestamp(build.get("completed_at")),
+        "aggregate": bool(build.get("is_aggregate")),
+        "error": (build.get("error_message") or "")[:300],
+    }
+
+
+def summarize(evaluation, jobs):
+    counts = {"ok": 0, "fail": 0, "run": 0, "queued": 0, "skip": 0}
+    for row in jobs:
+        counts[row["state"]] += 1
+    eval_status = evaluation["status"]
+    started = [row["started"] for row in jobs if row["started"]]
+    completed = [row["completed"] for row in jobs if row["completed"]]
+    begin = timestamp(evaluation.get("started_at")) or timestamp(evaluation.get("evaluation_time"))
+    if started:
+        begin = min([begin, *started]) if begin else min(started)
+    finished = eval_status not in {"pending", "running"} and not counts["run"] and not counts["queued"]
+    if eval_status in {"failed", "timed_out"} or counts["fail"]:
+        result = "fail"
+    elif not finished:
+        result = "run"
+    elif eval_status == "cancelled":
+        result = "skip"
+    else:
+        result = "ok"
+    end = max(completed) if completed else timestamp(evaluation.get("finished_at"))
+    duration = round(end - begin) if finished and begin and end and end >= begin else None
+    return {"result": result, "finished": finished, "duration": duration, "counts": counts}
+
+
+class Board:
+    def __init__(self, circus):
+        self.circus = circus
+        self.lock = Lock()
+        self.jobsets = {}
+        self.jobsets_at = 0
+        self.summaries = {}
+        self.history = {}
+        self.finished_jobs = {}
+
+    def page(self, path, cookie, limit, **params):
+        rows = []
+        while len(rows) < limit:
+            page = self.circus.get(path, cookie=cookie, offset=len(rows), limit=min(200, limit - len(rows)), **params)
+            rows.extend(page["items"])
+            if not page["items"] or len(rows) >= page["total"]:
+                break
+        return rows
+
+    def jobset_map(self, projects, cookie):
+        with self.lock:
+            fresh = monotonic() - self.jobsets_at < JOBSET_TTL
+            known = {row["project_id"] for row in self.jobsets.values()}
+            if fresh and {project["id"] for project in projects} <= known:
+                return self.jobsets
+        jobsets = {}
+        for project in projects:
+            for row in self.page(f"/projects/{project['id']}/jobsets", cookie, 200):
+                jobsets[row["id"]] = {
+                    "project_id": project["id"],
+                    "project": project["name"],
+                    "jobset": row["name"],
+                }
+        with self.lock:
+            self.jobsets = jobsets
+            self.jobsets_at = monotonic()
+        return jobsets
+
+    def builds(self, evaluation, cookie):
+        jobs = [job(row) for row in self.page("/builds", cookie, MAX_JOBS, evaluation_id=evaluation["id"])]
+        jobs.sort(key=lambda row: (row["aggregate"], row["name"]))
+        return jobs
+
+    def summary(self, evaluation, cookie):
+        with self.lock:
+            cached = self.summaries.get(evaluation["id"])
+        if cached:
+            return cached
+        result = summarize(evaluation, self.builds(evaluation, cookie))
+        if result["finished"]:
+            with self.lock:
+                if len(self.summaries) >= SUMMARY_CACHE:
+                    self.summaries.pop(next(iter(self.summaries)))
+                self.summaries[evaluation["id"]] = result
+        return result
+
+    def evaluation(self, row, jobsets, cookie):
+        owner = jobsets.get(row["jobset_id"], {})
+        with self.lock:
+            jobs = self.finished_jobs.get(row["id"])
+        if jobs is None:
+            jobs = self.builds(row, cookie)
+        summary = summarize(row, jobs)
+        if summary["finished"]:
+            with self.lock:
+                if len(self.finished_jobs) >= 4 * EVALUATIONS:
+                    self.finished_jobs.pop(next(iter(self.finished_jobs)))
+                self.finished_jobs[row["id"]] = jobs
+        return {
+            "id": row["id"],
+            "commit": row["commit_hash"],
+            "subject": (row.get("commit_subject") or "")[:200],
+            "project_id": owner.get("project_id"),
+            "project": owner.get("project", ""),
+            "jobset": owner.get("jobset", ""),
+            "pr": row.get("pr_number"),
+            "branch": row.get("pr_head_branch") or (row.get("source_scope") or "").removeprefix("branch:"),
+            "time": timestamp(row.get("evaluation_time")),
+            "status": row["status"],
+            "attrs_done": row.get("attrs_done"),
+            "attrs_total": row.get("attrs_total"),
+            "error": (row.get("error_message") or "")[:300],
+            "jobs": jobs,
+            **summary,
+        }
+
+    def repo_history(self, projects, jobsets, cookie):
+        key = frozenset(project["id"] for project in projects)
+        with self.lock:
+            cached = self.history.get(key)
+        if cached and monotonic() - cached[0] < HISTORY_TTL:
+            return cached[1]
+        by_project = {}
+        for jobset_id, owner in jobsets.items():
+            if owner["project_id"] not in key:
+                continue
+            rows = self.circus.get("/evaluations", cookie=cookie, jobset_id=jobset_id, limit=HISTORY + 5)["items"]
+            by_project.setdefault(owner["project_id"], []).extend(
+                row for row in rows if row.get("pr_number") is None and not row.get("hidden")
+            )
+        repos = []
+        for project in projects:
+            rows = sorted(by_project.get(project["id"], []), key=lambda row: row["evaluation_time"])[-HISTORY:]
+            runs = []
+            for row in rows:
+                summary = self.summary(row, cookie)
+                runs.append({
+                    "id": row["id"],
+                    "commit": row["commit_hash"],
+                    "time": timestamp(row["evaluation_time"]),
+                    "result": summary["result"],
+                    "duration": summary["duration"],
+                })
+            done = [run for run in runs if run["result"] in {"ok", "fail"}]
+            passed = sorted(run["duration"] for run in done if run["result"] == "ok" and run["duration"] is not None)
+            repos.append({
+                "id": project["id"],
+                "name": project["name"],
+                "runs": runs,
+                "median": passed[len(passed) // 2] if passed else None,
+                "pass_rate": round(100 * sum(run["result"] == "ok" for run in done) / len(done)) if done else None,
+            })
+        repos.sort(key=lambda repo: -(repo["runs"][-1]["time"] if repo["runs"] else 0))
+        with self.lock:
+            self.history = {key: (monotonic(), repos)}
+        return repos
+
+    def snapshot(self, cookie=None):
+        overview = self.circus.get("/operator/overview", cookie=cookie)
+        projects = [{"id": row["id"], "name": row["name"]} for row in overview["projects"]]
+        jobsets = self.jobset_map(projects, cookie)
+        evaluations = self.circus.get("/evaluations", cookie=cookie, limit=EVALUATIONS)["items"]
+        total = overview["total_builds"]
+        finished = total - overview["running_builds"] - overview["pending_builds"]
+        return {
+            "totals": {
+                "total": total,
+                "succeeded": overview["completed_builds"],
+                "failed": overview["failed_builds"],
+                "running": overview["running_builds"],
+                "queued": overview["pending_builds"],
+                "success_rate": round(100 * overview["completed_builds"] / finished) if finished > 0 else None,
+                "workers_online": overview["worker_online"],
+                "workers_total": overview["worker_total"],
+            },
+            "workers": [
+                {
+                    "name": row["name"],
+                    "system": row["system"],
+                    "status": row["status_text"],
+                    "jobs": row["current_jobs"],
+                    "max_jobs": row["max_jobs"],
+                }
+                for row in overview["workers"]
+            ],
+            "evaluations": [self.evaluation(row, jobsets, cookie) for row in evaluations],
+            "repos": self.repo_history(projects, jobsets, cookie),
+            "refreshed_at": overview.get("refreshed_at"),
+        }

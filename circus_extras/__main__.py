@@ -7,10 +7,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
+from .board import Board
 from .native_capacity import worker_pool
 
 
@@ -18,6 +20,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 DASHBOARD_ROUTES = {
     "/operator/overview",
@@ -32,6 +35,8 @@ BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
 SESSION_COOKIES = ("circus_user_session", "circus_session")
+STREAM_INTERVAL = 3
+BOARDS = {}
 
 
 def recent_effects(directory):
@@ -64,6 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         self.circus = circus
         self.worker_client = worker_client
         self.options = options
+        self.board = BOARDS.get(id(circus)) or BOARDS.setdefault(id(circus), Board(circus))
         super().__init__(*args, **kwargs)
 
     def respond(self, status, content_type, body):
@@ -101,6 +107,10 @@ class Handler(BaseHTTPRequestHandler):
                 file, content_type = ASSETS[path]
                 body = (Path(__file__).parent / "static" / file).read_bytes()
                 self.respond(200, content_type, body)
+            elif path == "/board":
+                self.json(self.board_data())
+            elif path == "/board/stream":
+                self.board_stream()
             elif path in DASHBOARD_ROUTES or BUILD_ROUTE.fullmatch(path):
                 self.proxy(path)
             elif PROJECT_ROUTE.fullmatch(path):
@@ -123,6 +133,47 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(status)
         except (URLError, OSError, ValueError, KeyError):
             self.send_error(502, "Circus data is unavailable")
+
+    def board_data(self):
+        data = self.board.snapshot(self.dashboard_cookie())
+        data["effects"] = {
+            snapshot["commit"]: snapshot["effects"]
+            for snapshot in recent_effects(self.options.effects_directory)
+        }
+        return data
+
+    def board_stream(self):
+        """Push a board snapshot whenever it changes, with keep-alive comments."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        last = None
+        while True:
+            try:
+                message = "data: " + json.dumps(self.board_data(), separators=(",", ":")) + "\n\n"
+            except HTTPError as error:
+                status = error.code
+                error.close()
+                message = f"event: failure\ndata: {status}\n\n"
+                if status in {401, 403}:
+                    self.write_event(message)
+                    return
+            except (URLError, OSError, ValueError, KeyError):
+                message = "event: failure\ndata: 502\n\n"
+            if not self.write_event(": keep-alive\n\n" if message == last else message):
+                return
+            last = message
+            sleep(STREAM_INTERVAL)
+
+    def write_event(self, message):
+        try:
+            self.wfile.write(message.encode())
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            return False
 
     def proxy(self, path):
         with self.circus.open(path, cookie=self.dashboard_cookie()) as response:

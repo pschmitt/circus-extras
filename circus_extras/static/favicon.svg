@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <clipPath id="roof"><path d="M32 12 L6 34 Q12 37 18.5 34 Q25 37 32 34 Q39 37 45.5 34 Q52 37 58 34 Z"/></clipPath>
+    <clipPath id="wall"><path d="M10 34 H54 L56 54 H8 Z"/></clipPath>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#141518"/>
+  <path d="M32 4 V13" stroke="#e7e7ea" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M33 4.5 L43 7.5 L33 10.5 Z" fill="#46c07e"/>
+  <g clip-path="url(#wall)">
+    <rect x="6" y="34" width="52" height="22" fill="#f2f2f4"/>
+    <path d="M10 34 h8.8 v22 h-8.8 Z M27.6 34 h8.8 v22 h-8.8 Z M45.2 34 h8.8 v22 h-8.8 Z" fill="#e5484d"/>
+  </g>
+  <path d="M32 38 L25 54 H39 Z" fill="#0c0d0f"/>
+  <g clip-path="url(#roof)">
+    <rect x="4" y="10" width="56" height="28" fill="#f2f2f4"/>
+    <path d="M32 10 L4 38 H17 Z M32 10 L30 38 H34 Z M32 10 L47 38 H60 Z" fill="#e5484d"/>
+  </g>
+  <path d="M6 34 Q12 37 18.5 34 Q25 37 32 34 Q39 37 45.5 34 Q52 37 58 34" fill="none" stroke="#4c8dff" stroke-width="2.2" stroke-linecap="round"/>
+</svg>
