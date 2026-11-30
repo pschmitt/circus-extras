@@ -172,6 +172,19 @@ button.cell:hover { transform: scale(1.25); }
 .filter.bump { margin-left: auto; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
 .filter.bump:disabled { cursor: default; color: var(--muted); }
 .tip-action:disabled { cursor: default; color: var(--muted); }
+.filter.bump, .tip-action:has(.bump-arrow) { display: inline-flex; align-items: center; gap: 5px; transition: color .2s, background-color .2s; }
+.bump-arrow { display: inline-block; font-size: .95em; line-height: 1; transition: transform .2s ease-out; }
+.filter.bump:not(:disabled):hover .bump-arrow, .tip-action:not(:disabled):hover .bump-arrow { transform: translateY(-2px); }
+[data-fresh] .bump-text { animation: bump-text-in .25s ease-out; }
+[data-bump="busy"] .bump-arrow { animation: bump-rise 1s ease-in-out infinite; }
+[data-bump="done"], [data-bump="done"]:disabled { color: var(--ok); }
+[data-fresh][data-bump="done"] .bump-arrow { animation: bump-launch .45s ease-out; }
+[data-bump="failed"], [data-bump="failed"]:disabled { color: var(--fail-ink); }
+[data-fresh][data-bump="failed"] .bump-arrow { animation: bump-shake .3s ease-in-out; }
+@keyframes bump-rise { 0% { transform: translateY(3px); opacity: .2; } 50% { opacity: 1; } 100% { transform: translateY(-4px); opacity: 0; } }
+@keyframes bump-launch { 0% { transform: translateY(4px); opacity: 0; } 60% { transform: translateY(-3px); opacity: 1; } 100% { transform: none; } }
+@keyframes bump-shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+@keyframes bump-text-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 .job-list { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
 .job-list .empty { border: 0; border-radius: 0; }
 .job-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 220px) 72px 36px; gap: 4px 16px; align-items: start; padding: 10px 16px; border-bottom: 1px solid var(--raised); }
@@ -472,6 +485,19 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .palette-list { touch-action: pan-y; }
   .palette footer { display: none; }
 }
+/* motion: quick, small, and only where something changes */
+@keyframes pop-in { from { opacity: 0; transform: translateY(4px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.tip:not([hidden]) { animation: pop-in .14s ease-out; }
+.scope-menu:not([hidden]) { animation: pop-in .16s ease-out; transform-origin: top left; }
+dialog.palette[open] { animation: pop-in .18s cubic-bezier(.2, .7, .3, 1); }
+dialog.palette[open]::backdrop { animation: fade-in .18s ease-out; }
+.filter, .chip, .back, .palette-button, .tip-action, .scope-button { transition: color .15s, background-color .15s, border-color .15s; }
+.job-row, .worker-item, .scope-item, .palette-item { transition: background-color .12s; }
+.job-name, a.subject, a.repo-name, .jobset-name, .worker-job { transition: color .12s; }
+.card-filter input, .scope-menu input { transition: border-color .15s, box-shadow .15s; }
+.tip-action:active, .filter:active, .chip:active, .palette-button:active { transform: translateY(1px); }
+
 /* touch screens: a tap must not leave hover underlines behind */
 @media (hover: none) {
   a.plain:hover, a.repo-name:hover, a.subject:hover, .jobset-name:hover, .job-name:hover, .worker-job:hover, .count:hover { text-decoration: none; }
@@ -479,4 +505,6 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
 @media (prefers-reduced-motion: reduce) {
   .spinner, .skeleton { animation: none !important; }
   .s-run, .bar-run.r-run, .live .dot, .log-title .dot, .cursor { animation: none !important; }
+  .bump-arrow, .bump-text, .tip, .scope-menu, dialog.palette, dialog.palette::backdrop { animation: none !important; }
+  * { transition: none !important; }
 }

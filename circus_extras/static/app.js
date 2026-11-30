@@ -1164,6 +1164,19 @@ function renderPage() {
   markNav();
   syncLog();
   refreshTip();
+  settleIn();
+}
+
+// Fade the content in when the view changes, not when a poll re-renders it.
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function settleIn() {
+  const route = [currentPage(), view.evalId, view.jobsFilter, view.repo].join("|");
+  const changed = view.route !== undefined && view.route !== route;
+  view.route = route;
+  if (!changed || calm.matches) return;
+  const target = currentPage() === "evals" ? $("#evals") : $("main");
+  target?.animate([{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}],
+                  {duration: 220, easing: "cubic-bezier(.2, .7, .3, 1)"});
 }
 
 function pickRepo(id) {
@@ -1540,17 +1553,24 @@ function action(label, onClick) {
 function bumpButton(kind, ids, label, className) {
   const key = `${kind}:${ids.join(",")}`;
   const state = view.bumps.get(key);
-  const button = el("button", className, state?.text || label);
+  const button = el("button", className);
+  const arrow = el("span", "bump-arrow", "↑");
+  arrow.setAttribute("aria-hidden", "true");
+  const text = el("span", "bump-text", state?.text || label);
+  button.append(arrow, text);
   button.type = "button";
   button.disabled = Boolean(state);
+  if (state) button.dataset.bump = state.tone;
   button.title = "Raise these queued builds, and the queued builds they need, above everything else in the queue";
   button.addEventListener("click", async () => {
-    const show = text => {
-      view.bumps.set(key, {text});
-      button.textContent = text;
+    const show = (message, tone) => {
+      view.bumps.set(key, {text: message, tone});
+      text.textContent = message;
+      button.dataset.bump = tone;
+      button.dataset.fresh = "";
       button.disabled = true;
     };
-    show("Bumping…");
+    show("Bumping…", "busy");
     try {
       let bumped = 0;
       for (const id of ids) {
@@ -1558,14 +1578,16 @@ function bumpButton(kind, ids, label, className) {
         if (!response.ok) throw new Error(response.status === 403 ? "not allowed" : `HTTP ${response.status}`);
         bumped += (await response.json()).bumped;
       }
-      show(bumped ? `Bumped ${bumped} to the front` : "Already at the front");
+      show(bumped ? `Bumped ${bumped} to the front` : "Already at the front", "done");
     } catch (error) {
-      show(`Bump failed: ${error.message}`);
+      show(`Bump failed: ${error.message}`, "failed");
     }
     setTimeout(() => {
       view.bumps.delete(key);
       if (button.isConnected) {
-        button.textContent = label;
+        text.textContent = label;
+        delete button.dataset.bump;
+        delete button.dataset.fresh;
         button.disabled = false;
       }
     }, 4000);
