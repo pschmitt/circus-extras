@@ -12,6 +12,7 @@ requires-python = ">=3.10"
 circus-extras = "circus_extras.__main__:main"
 circus-git-credential = "circus_extras.git_credentials:main"
 circus-github-webhook = "circus_extras.github_webhook:main"
+circus-pr-comments = "circus_extras.pr_comments:main"
 
 [tool.setuptools]
 packages = ["circus_extras"]

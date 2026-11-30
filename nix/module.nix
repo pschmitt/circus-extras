@@ -7,6 +7,7 @@
 let
   cfg = config.services.circus-extras;
   adapter = cfg.autoscaler;
+  comments = cfg.githubComments;
   webhook = cfg.githubWebhook;
   common = {
     wantedBy = [ "multi-user.target" ];
@@ -86,6 +87,22 @@ in
       };
     };
 
+    githubComments = {
+      enable = lib.mkEnableOption "GitHub pull request status comments";
+      tokenFile = lib.mkOption {
+        type = lib.types.str;
+        description = "Rotating GitHub App installation token with permission to update PR comments.";
+      };
+      author = lib.mkOption {
+        type = lib.types.str;
+        description = "GitHub App bot login that owns existing Circus comments.";
+      };
+      publicUrl = lib.mkOption {
+        type = lib.types.str;
+        description = "Public Circus URL for evaluation links in comments.";
+      };
+    };
+
     autoscaler = {
       enable = lib.mkEnableOption "the separate Circus autoscaler API";
       port = lib.mkOption {
@@ -113,67 +130,105 @@ in
     };
   };
 
-  config.assertions = lib.optional webhook.enable {
-    assertion = cfg.apiKeyFile != null;
-    message = "The Circus Extras GitHub App webhook requires a read-only Circus API key.";
-  };
+  config = {
+    assertions = lib.optional (webhook.enable || comments.enable) {
+      assertion = cfg.apiKeyFile != null;
+      message = "The Circus Extras GitHub App services require a read-only Circus API key.";
+    };
 
-  config.systemd.services = lib.mkMerge [
-    (lib.mkIf webhook.enable {
-      circus-extras-github-webhook = common // {
-        description = "Circus GitHub App webhook router";
-        serviceConfig = serviceConfig // {
-          LoadCredential = credentials ++ [ "webhook:${webhook.secretFile}" ];
-          ExecStart = lib.escapeShellArgs [
-            (lib.getExe' cfg.package "circus-github-webhook")
-            "--circus-url"
-            cfg.circusUrl
-            "--port"
-            (toString webhook.port)
-            "--api-key-file"
-            "%d/api"
-            "--webhook-secret-file"
-            "%d/webhook"
-          ];
-        };
+    systemd.timers.circus-extras-pr-comments = lib.mkIf comments.enable {
+      description = "Synchronize Circus pull request status comments";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "2min";
+        OnUnitInactiveSec = "45s";
       };
-    })
-    (lib.mkIf cfg.enable {
-      circus-extras = common // {
-        description = "Circus dashboard";
-        serviceConfig = serviceConfig // {
-          SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
-          LoadCredential = credentials;
-          ExecStart = command cfg.port (
-            lib.optionals (cfg.effectsDirectory != null) [
-              "--effects-directory"
-              cfg.effectsDirectory
-            ]
-            ++ lib.optional cfg.userSessions "--user-sessions"
-          );
+    };
+
+    systemd.services = lib.mkMerge [
+      (lib.mkIf comments.enable {
+        circus-extras-pr-comments = {
+          description = "Synchronize Circus pull request status comments";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
+            Type = "oneshot";
+            StateDirectory = "circus-extras-pr-comments";
+            LoadCredential = credentials ++ [ "github:${comments.tokenFile}" ];
+            ExecStart = lib.escapeShellArgs [
+              (lib.getExe' cfg.package "circus-pr-comments")
+              "--circus-url"
+              cfg.circusUrl
+              "--api-key-file"
+              "%d/api"
+              "--github-token-file"
+              "%d/github"
+              "--author"
+              comments.author
+              "--public-url"
+              comments.publicUrl
+              "--state-file"
+              "%S/circus-extras-pr-comments/comments.json"
+            ];
+          };
         };
-      };
-    })
-    (lib.mkIf adapter.enable {
-      circus-extras-autoscaler = common // {
-        description = "Circus autoscaler API";
-        serviceConfig = serviceConfig // {
-          LoadCredential = credentials ++ [
-            "workers:${adapter.workerKeyFile}"
-            "autoscaler:${adapter.keyFile}"
-          ];
-          ExecStart = command adapter.port (
-            [
-              "--adapter-only"
-              "--worker-key-file"
-              "%d/workers"
-              "--autoscaler-key-file"
-              "%d/autoscaler"
-            ]
-            ++ adapter.extraArgs
-          );
+      })
+      (lib.mkIf webhook.enable {
+        circus-extras-github-webhook = common // {
+          description = "Circus GitHub App webhook router";
+          serviceConfig = serviceConfig // {
+            LoadCredential = credentials ++ [ "webhook:${webhook.secretFile}" ];
+            ExecStart = lib.escapeShellArgs [
+              (lib.getExe' cfg.package "circus-github-webhook")
+              "--circus-url"
+              cfg.circusUrl
+              "--port"
+              (toString webhook.port)
+              "--api-key-file"
+              "%d/api"
+              "--webhook-secret-file"
+              "%d/webhook"
+            ];
+          };
         };
-      };
-    })
-  ];
+      })
+      (lib.mkIf cfg.enable {
+        circus-extras = common // {
+          description = "Circus dashboard";
+          serviceConfig = serviceConfig // {
+            SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
+            LoadCredential = credentials;
+            ExecStart = command cfg.port (
+              lib.optionals (cfg.effectsDirectory != null) [
+                "--effects-directory"
+                cfg.effectsDirectory
+              ]
+              ++ lib.optional cfg.userSessions "--user-sessions"
+            );
+          };
+        };
+      })
+      (lib.mkIf adapter.enable {
+        circus-extras-autoscaler = common // {
+          description = "Circus autoscaler API";
+          serviceConfig = serviceConfig // {
+            LoadCredential = credentials ++ [
+              "workers:${adapter.workerKeyFile}"
+              "autoscaler:${adapter.keyFile}"
+            ];
+            ExecStart = command adapter.port (
+              [
+                "--adapter-only"
+                "--worker-key-file"
+                "%d/workers"
+                "--autoscaler-key-file"
+                "%d/autoscaler"
+              ]
+              ++ adapter.extraArgs
+            );
+          };
+        };
+      })
+    ];
+  };
 }
