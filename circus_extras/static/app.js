@@ -5,7 +5,6 @@ const liveText = $("#live-text");
 const tip = $("#tip");
 const logSection = $("#log");
 const logBody = $("#log-body");
-const followButton = $("#follow");
 const MAX_LOG_LINES = 2000;
 const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const STATE_LABEL = {ok: "succeeded", fail: "failed", run: "running", queued: "queued", skip: "cancelled"};
@@ -1429,8 +1428,6 @@ function logMeta(job, owner) {
 function syncLog() {
   if (!view.follow && view.selected && !view.jobs.has(view.selected)) loadExtra(view.selected);
   const job = currentTarget();
-  followButton.setAttribute("aria-pressed", String(view.follow));
-  followButton.textContent = view.follow ? "following" : "follow running";
   const dot = $("#log-dot");
   if (!job) {
     $("#log-job").textContent = "no build selected";
@@ -1460,19 +1457,6 @@ function tail(id) {
     logSection.scrollIntoView({block: "start", behavior: "smooth"});
   }
 }
-
-followButton.addEventListener("click", () => {
-  if (view.follow) {
-    view.selected = currentTarget()?.id || null;
-    view.follow = false;
-    if (view.selected && !view.evalId) setHash(`#build/${view.selected}`);
-  } else {
-    view.follow = true;
-    view.selected = null;
-    if (!view.evalId) setHash(view.repo ? `#repo/${view.repo}` : "");
-  }
-  render();
-});
 
 // The phone log dock has three sizes: closed, open and tall.
 const DOCK = ["closed", "open", "tall"];

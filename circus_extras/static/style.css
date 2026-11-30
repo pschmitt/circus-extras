@@ -217,8 +217,6 @@ button.cell:hover { transform: scale(1.25); }
 .log-names > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #log-job { font-size: 12px; font-weight: 500; }
 .chev { display: none; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; transition: transform .2s; }
-.follow { flex: none; font: 11px var(--mono); padding: 6px 10px; border-radius: 6px; border: 1px solid #2c2f36; color: var(--muted); }
-.follow[aria-pressed="true"] { color: var(--run); border-color: #27406b; }
 .log-body { flex: 1; min-height: 0; margin: 0; padding: 12px 14px; overflow: auto; font: 11.5px/1.6 var(--mono); color: #b8bac2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-body .l-err { color: var(--fail-ink); }
 .log-body .l-warn { color: var(--warn); }
