@@ -12,6 +12,17 @@ JOBSET_TTL = 300
 HISTORY_TTL = 60
 SUMMARY_CACHE = 4096
 LOG_SEARCH = 400
+JOB_LIST = {"run": 300, "queued": 300, "fail": 200, "ok": 100}
+# The build statuses behind each state of the jobs view.
+JOB_STATUSES = {
+    "run": ("running",),
+    "queued": ("pending",),
+    "ok": ("succeeded",),
+    "fail": (
+        "failed", "dependency_failed", "failed_with_output", "timeout", "cached_failure",
+        "unsupported_system", "log_limit_exceeded", "nar_size_limit_exceeded", "non_deterministic", "oom_killed",
+    ),
+}
 
 OK = {"succeeded"}
 WAITING = {"pending", "running"}
@@ -84,6 +95,7 @@ class Board:
         self.summaries = {}
         self.history = {}
         self.finished_jobs = {}
+        self.owners = {}
 
     def page(self, path, cookie, limit, **params):
         rows = []
@@ -234,6 +246,58 @@ class Board:
             rows.extend(other for other in siblings
                         if other["commit_hash"] == row["commit_hash"] and other.get("pr_number") == row.get("pr_number"))
         return [self.evaluation(other, jobsets, cookie) for other in rows]
+
+    def owner(self, evaluation_id, cookie):
+        """Commit, project and jobset of an evaluation (immutable, so cached)."""
+        with self.lock:
+            cached = self.owners.get(evaluation_id)
+        if cached:
+            return cached
+        row = self.circus.get(f"/evaluations/{evaluation_id}", cookie=cookie)
+        with self.lock:
+            jobsets = self.jobsets
+        if row["jobset_id"] not in jobsets:
+            overview = self.circus.get("/operator/overview", cookie=cookie)
+            jobsets = self.jobset_map([{"id": r["id"], "name": r["name"]} for r in overview["projects"]], cookie)
+        owner = jobsets.get(row["jobset_id"], {})
+        result = {
+            "id": row["id"],
+            "commit": row["commit_hash"],
+            "subject": (row.get("commit_subject") or "")[:200],
+            "project_id": owner.get("project_id"),
+            "project": owner.get("project", ""),
+            "jobset": owner.get("jobset", ""),
+            "repo_url": owner.get("repo_url", ""),
+            "pr": row.get("pr_number"),
+            "branch": row.get("pr_head_branch") or (row.get("source_scope") or "").removeprefix("branch:"),
+            "time": timestamp(row.get("evaluation_time")),
+        }
+        with self.lock:
+            if len(self.owners) >= SUMMARY_CACHE:
+                self.owners.pop(next(iter(self.owners)))
+            self.owners[evaluation_id] = result
+        return result
+
+    def jobs(self, wanted, cookie=None):
+        """Builds in one state across all of Circus, newest first, each with its evaluation."""
+        limit = JOB_LIST[wanted]
+        rows, total = [], 0
+        for status in JOB_STATUSES[wanted]:
+            page = self.circus.get("/builds", cookie=cookie, status=status, offset=0, limit=min(200, limit))
+            total += page["total"]
+            rows.extend(page["items"])
+            if len(page["items"]) < page["total"] and page["total"] > 200 and limit > 200:
+                rows.extend(self.circus.get("/builds", cookie=cookie, status=status, offset=200, limit=limit - 200)["items"])
+        rows.sort(key=lambda row: row.get("started_at") or row.get("created_at") or "", reverse=True)
+        rows = rows[:limit]
+        entries = []
+        for row in rows:
+            try:
+                owner = self.owner(row["evaluation_id"], cookie)
+            except (KeyError, ValueError):
+                owner = {"id": row.get("evaluation_id"), "commit": "", "project": "", "jobset": ""}
+            entries.append({"job": job(row), "evaluation": owner})
+        return {"state": wanted, "total": total, "shown": len(entries), "jobs": entries}
 
     def log_source(self, build_id, cookie=None):
         """A build whose log covers build_id: itself, or the build that produced its cached output.

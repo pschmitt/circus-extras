@@ -18,12 +18,14 @@ const view = {
   repo: null,             // project id filter
   evalId: null,           // evaluation detail view
   evalFilter: "all",
-  jobsFilter: null,       // jobs across the board in one state (from the totals)
+  jobsFilter: null,       // jobs across Circus in one state (from the totals)
+  jobList: null,          // {state, total, shown, jobs: [{job, evaluation}]}
   detail: null,           // {id, evaluations, effects, at} fetched for evaluations not on the board
   selected: null,         // build id picked by the viewer
   follow: true,
   log: {id: null, state: null, stream: null, lines: 0},
   extra: new Map(),       // builds opened by permalink that are not on the board
+  cardFilters: new Map(),  // group key -> job name filter typed into that card
   tipTarget: null,
   tipHover: false,
 };
@@ -115,8 +117,39 @@ function cardHead(group) {
     right.append(el("span", "jobsets", group.evaluations.map(row => row.jobset).filter(Boolean).join(" · ")));
   }
   right.append(commitLink(group.commit, group.repo_url), el("span", "eval-meta", ago(group.time)));
-  head.append(left, right);
+  head.append(left);
+  if (group.total) head.append(cardFilter(group));
+  head.append(right);
   return head;
+}
+
+function cardFilter(group) {
+  const box = el("label", "card-filter");
+  const input = el("input");
+  input.type = "search";
+  input.placeholder = "filter jobs…";
+  input.value = view.cardFilters.get(group.key) || "";
+  input.dataset.cardFilter = group.key;
+  input.setAttribute("aria-label", `Filter the jobs of ${group.commit.slice(0, 7)}`);
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  const count = el("span", "card-filter-count");
+  const match = jobMatcher(input.value);
+  if (match) count.textContent = `${group.jobs.filter(match).length} / ${group.total}`;
+  input.addEventListener("input", () => {
+    if (input.value) view.cardFilters.set(group.key, input.value);
+    else view.cardFilters.delete(group.key);
+    render();
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Escape" && input.value) {
+      event.stopPropagation();
+      view.cardFilters.delete(group.key);
+      render();
+    }
+  });
+  box.append(input, count);
+  return box;
 }
 
 const LINKABLE = /\b(evaluation|build)\s+([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b|https?:\/\/[^\s"'<>]+/g;
@@ -132,6 +165,15 @@ function linkify(text) {
   }
   parts.push(text.slice(last));
   return parts.filter(part => part !== "");
+}
+
+function plainText(text) {
+  return String(text || "").replace(/\u001b?\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+function jobMatcher(query) {
+  const terms = (query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.length ? job => terms.every(term => job.name.toLowerCase().includes(term)) : null;
 }
 
 function fmt(value) {
@@ -367,12 +409,13 @@ function evaluationNote(evaluation) {
   return null;
 }
 
-function matrix(evaluation, target, filter) {
+function matrix(evaluation, target, filter, match) {
   const grid = el("div", "matrix");
   grid.setAttribute("role", "group");
   const c = evaluation.counts;
   grid.setAttribute("aria-label", `${evaluation.jobset || evaluation.commit.slice(0, 7)}: ${c.ok} of ${evaluation.jobs.length} jobs succeeded, ${c.fail} failed, ${c.run} running`);
   for (const job of evaluation.jobs) {
+    if (match && !match(job)) continue;
     const cell = el("button", `cell s-${job.state}`);
     cell.type = "button";
     cell.dataset.build = job.id;
@@ -420,7 +463,11 @@ function groupCard(group, effects, {target, filter} = {}) {
     }
     const note = evaluationNote(evaluation);
     if (note) section.append(note);
-    if (evaluation.jobs.length) section.append(matrix(evaluation, target, filter));
+    const match = jobMatcher(view.cardFilters.get(group.key));
+    if (evaluation.jobs.length) {
+      if (match && !evaluation.jobs.some(match)) section.append(el("span", "eval-note", "no matching jobs"));
+      else section.append(matrix(evaluation, target, filter, match));
+    }
     card.append(section);
   }
 
@@ -470,7 +517,7 @@ function renderBoard() {
 }
 
 function jobRow(job, evaluation, multiple, target, context = false) {
-  const row = el("div", "job-row");
+  const row = el("div", context ? "job-row with-context" : "job-row");
   if (job.id === target?.id) row.classList.add("selected");
   const pill = el("span", "pill", STATE_LABEL[job.state]);
   pill.dataset.state = job.state;
@@ -479,7 +526,11 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   name.dataset.job = job.id;
   const main = el("span", "job-main");
   main.append(name);
-  if (job.error) main.append(el("span", "job-error", job.error));
+  if (job.error) {
+    const error = el("span", "job-error", plainText(job.error));
+    error.title = plainText(job.error);
+    main.append(error);
+  }
   const duration = el("span", "job-duration");
   if (job.state === "run" && job.started) ticker(duration, job.started);
   else duration.textContent = job.started ? human(jobDuration(job)) : "—";
@@ -487,13 +538,18 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   raw.target = "_blank";
   raw.rel = "noopener";
   if (job.state === "queued") raw.hidden = true;
-  const meta = el("span", "job-meta");
+  const cells = [pill, main];
   if (context) {
-    meta.append(commitLink(evaluation.commit, evaluation.repo_url), " ",
-      link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"), " · ");
+    const commit = el("span", "job-commit");
+    if (evaluation.commit) commit.append(commitLink(evaluation.commit, evaluation.repo_url));
+    const where = el("span", "job-meta");
+    where.append(link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"),
+      ` · ${[evaluation.jobset, job.system].filter(Boolean).join(" · ")}`);
+    cells.push(commit, where);
+  } else {
+    cells.push(el("span", "job-meta", [multiple ? evaluation.jobset : null, job.system].filter(Boolean).join(" · ")));
   }
-  meta.append([multiple || context ? evaluation.jobset : null, job.system].filter(Boolean).join(" · "));
-  row.append(pill, main, meta, duration, raw);
+  row.append(...cells, duration, raw);
   return row;
 }
 
@@ -530,6 +586,7 @@ function renderDetail() {
   const rows = group.evaluations
     .flatMap(evaluation => evaluation.jobs.map(job => ({job, evaluation})))
     .filter(({job}) => filter === "all" || job.state === filter)
+    .filter(({job}) => !jobMatcher(view.cardFilters.get(group.key)) || jobMatcher(view.cardFilters.get(group.key))(job))
     .sort((a, b) => order[a.job.state] - order[b.job.state] || a.job.name.localeCompare(b.job.name));
   for (const {job, evaluation} of rows) list.append(jobRow(job, evaluation, multiple, target));
   if (!rows.length) list.append(el("p", "empty", `No ${FILTERS.find(([key]) => key === filter)[1]} jobs.`));
@@ -550,35 +607,53 @@ function workerTile(worker) {
   return row;
 }
 
+const JOB_TABS = [["fail", "failed", "failed"], ["run", "running", "running"], ["queued", "queued", "queued"], ["ok", "succeeded", "succeeded"]];
+
+async function loadJobs(state) {
+  const current = view.jobList;
+  if (current?.state === state && (current.loading || Date.now() - current.at < 5000)) return;
+  view.jobList = {...(current?.state === state ? current : {state, jobs: []}), loading: true, at: Date.now()};
+  try {
+    const response = await fetch(`/board/jobs/${state}`, {cache: "no-store"});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (view.jobsFilter !== state) return;
+    view.jobList = {...data, at: Date.now(), loading: false};
+  } catch {
+    view.jobList = {state, jobs: [], error: true, at: Date.now(), loading: false};
+  }
+  render();
+}
+
 function renderJobs() {
-  const filter = view.jobsFilter;
-  const groups = boardGroups();
-  const counts = {ok: 0, fail: 0, run: 0, queued: 0, skip: 0};
-  for (const group of groups) for (const key in counts) counts[key] += group.counts[key];
-  const total = groups.reduce((sum, group) => sum + group.total, 0);
-  const label = FILTERS.find(([key]) => key === filter)[1];
-  $("#evals-title").replaceChildren("Jobs ", el("span", "muted", `· ${label} · last ${view.data.evaluations.length} evaluations`));
+  const filter = JOB_TABS.some(([key]) => key === view.jobsFilter) ? view.jobsFilter : "run";
+  const totals = view.data.totals;
+  const counts = {fail: totals.failed, run: totals.running, queued: totals.queued, ok: totals.succeeded};
+  const label = JOB_TABS.find(([key]) => key === filter)[1];
+  loadJobs(filter);
+  const listing = view.jobList?.state === filter ? view.jobList : null;
+  $("#evals-title").replaceChildren("Jobs ", el("span", "muted", `· ${label} · across Circus`));
   const tabs = el("nav", "filters");
-  tabs.setAttribute("aria-label", "Filter jobs");
-  for (const [key, name] of FILTERS) {
-    const count = key === "all" ? total : counts[key];
-    if (!count && key !== "all" && key !== filter) continue;
-    const tab = link(`#jobs/${key}`, "filter", `${name} `, el("b", null, String(count)));
+  tabs.setAttribute("aria-label", "Jobs by state");
+  for (const [key, name] of JOB_TABS) {
+    const tab = link(`#jobs/${key}`, "filter", `${name} `, el("b", null, fmt(counts[key])));
     tab.dataset.state = key;
     if (key === filter) tab.setAttribute("aria-current", "true");
     tabs.append(tab);
   }
   const target = currentTarget();
-  const order = {fail: 0, run: 1, queued: 2, skip: 3, ok: 4};
-  const rows = groups
-    .flatMap(group => group.evaluations.flatMap(evaluation => evaluation.jobs.map(job => ({job, evaluation}))))
-    .filter(({job}) => filter === "all" || job.state === filter)
-    .sort((a, b) => order[a.job.state] - order[b.job.state] || (b.job.started || 0) - (a.job.started || 0));
   const list = el("div", "job-list");
-  for (const {job, evaluation} of rows.slice(0, 300)) list.append(jobRow(job, evaluation, true, target, true));
-  if (!rows.length) list.append(el("p", "empty", `No ${label} jobs in the recent evaluations.`));
-  if (rows.length > 300) list.append(el("p", "empty", `${rows.length - 300} more not shown.`));
-  $("#evals").replaceChildren(link("#", "back", "← all evaluations"), tabs, list);
+  const rows = listing?.jobs || [];
+  for (const {job, evaluation} of rows) list.append(jobRow(job, evaluation, true, target, true));
+  if (!listing || (listing.loading && !rows.length)) list.append(el("p", "empty", "Loading…"));
+  else if (listing.error) list.append(el("p", "empty", "The job list is unavailable right now."));
+  else if (!rows.length) list.append(el("p", "empty", `No ${label} jobs.`));
+  const parts = [link("#", "back", "← all evaluations"), tabs];
+  if (listing && listing.total > listing.shown) {
+    parts.push(el("p", "list-note", `Showing the newest ${fmt(listing.shown)} of ${fmt(listing.total)} ${label} jobs.`));
+  }
+  parts.push(list);
+  $("#evals").replaceChildren(...parts);
 }
 
 function renderWorkers(workers) {
@@ -730,11 +805,30 @@ function indexJobs() {
   for (const evaluation of evaluations) {
     for (const job of evaluation.jobs) if (!view.jobs.has(job.id)) view.jobs.set(job.id, {job, evaluation});
   }
+  if (view.jobsFilter && view.jobList?.state === view.jobsFilter) {
+    for (const entry of view.jobList.jobs || []) if (!view.jobs.has(entry.job.id)) view.jobs.set(entry.job.id, entry);
+  }
 }
 
 function render() {
   const data = view.data;
   if (!data) return;
+  const active = document.activeElement;
+  const typing = active?.dataset?.cardFilter
+    ? {key: active.dataset.cardFilter, start: active.selectionStart, end: active.selectionEnd}
+    : null;
+  renderPage();
+  if (typing) {
+    const input = [...document.querySelectorAll("input[data-card-filter]")].find(node => node.dataset.cardFilter === typing.key);
+    if (input) {
+      input.focus({preventScroll: true});
+      input.setSelectionRange(typing.start, typing.end);
+    }
+  }
+}
+
+function renderPage() {
+  const data = view.data;
   indexJobs();
   renderTotals(data.totals);
   renderRepos(data.repos);
@@ -762,7 +856,10 @@ function visibleGroups() {
     const group = detailGroup();
     return group ? [group] : [];
   }
-  if (view.jobsFilter) return boardGroups();
+  if (view.jobsFilter) {
+    const jobs = (view.jobList?.state === view.jobsFilter ? view.jobList.jobs : []).map(entry => entry.job);
+    return [{jobs}];
+  }
   return boardGroups().filter(group => !view.repo || group.project_id === view.repo);
 }
 
@@ -1020,6 +1117,9 @@ $("#evals").addEventListener("click", event => {
 /* ---------- hover card ---------- */
 
 let hideTimer = null;
+let showTimer = null;
+const SHOW_DELAY = 450;      // rest on a square this long before its card opens
+const SWITCH_DELAY = 300;    // moving from one square to the next while a card is open
 
 function row(label, value) {
   const line = el("div", "tip-row");
@@ -1047,7 +1147,7 @@ function tipContent(target) {
     else if (job.started) parts.push(row("duration", human(jobDuration(job))));
     if (job.started) parts.push(row("started", clock(job.started)));
     parts.push(row("commit", `${evaluation.commit.slice(0, 7)} · ${evaluation.project}`));
-    if (job.error) parts.push(el("div", "tip-error", job.error));
+    if (job.error) parts.push(el("div", "tip-error", plainText(job.error).slice(0, 400)));
     const actions = el("div", "tip-actions");
     if (job.state !== "queued") {
       actions.append(action(job.state === "run" ? "Tail log" : "Show log", () => tail(job.id)));
@@ -1103,6 +1203,7 @@ function showTip(target) {
 
 function hideTip() {
   clearTimeout(hideTimer);
+  clearTimeout(showTimer);
   tip.hidden = true;
   view.tipTarget = null;
   view.tipHover = false;
@@ -1126,14 +1227,30 @@ function tipFor(event) {
 }
 
 document.addEventListener("pointerover", event => {
-  if (event.pointerType === "touch") return;
+  if (event.pointerType === "touch" || view.tipHover) return;
   const target = tipFor(event);
-  if (target) showTip(target);
+  if (!target) return;
+  const key = target.dataset.build || target.dataset.run;
+  if (!tip.hidden && view.tipTarget === key) {
+    clearTimeout(hideTimer);
+    return;
+  }
+  clearTimeout(showTimer);
+  showTimer = setTimeout(() => {
+    // A live refresh may have replaced the square meanwhile: look it up again.
+    const current = document.querySelector(`[data-build="${key}"], [data-run="${key}"]`);
+    if (current?.matches(":hover")) showTip(current);
+  }, tip.hidden ? SHOW_DELAY : SWITCH_DELAY);
 });
 document.addEventListener("pointerout", event => {
   const target = tipFor(event);
-  if (target && !target.contains(event.relatedTarget) && !tip.contains(event.relatedTarget)) hideSoon();
+  if (!target || target.contains(event.relatedTarget)) return;
+  clearTimeout(showTimer);
+  if (!tip.contains(event.relatedTarget)) hideSoon();
 });
+document.addEventListener("pointerdown", event => {
+  if (!tip.contains(event.target)) clearTimeout(showTimer);
+}, true);
 tip.addEventListener("pointerenter", () => {
   clearTimeout(hideTimer);
   view.tipHover = true;
@@ -1248,3 +1365,7 @@ sortSelect.addEventListener("change", () => {
 readHash();
 markNav();
 connect();
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", {scope: "/"}).catch(() => { /* installability is optional */ });
+}

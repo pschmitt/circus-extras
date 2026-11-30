@@ -22,6 +22,12 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
 DASHBOARD_ROUTES = {
     "/operator/overview",
@@ -34,6 +40,7 @@ BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
 PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
 BOARD_EVALUATION = re.compile(rf"/board/evaluations/({ID})")
 LOG_SOURCE = re.compile(rf"/board/builds/({ID})/log-source")
+BOARD_JOBS = re.compile(r"/board/jobs/(run|queued|fail|ok)")
 EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za-z0-9_.+-]{0,120})/log")
 EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
@@ -153,6 +160,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.board_data())
             elif path == "/board/stream":
                 self.board_stream()
+            elif (match := BOARD_JOBS.fullmatch(path)):
+                self.json(self.board.jobs(match[1], self.dashboard_cookie()))
             elif (match := LOG_SOURCE.fullmatch(path)):
                 source = self.board.log_source(match[1], self.dashboard_cookie())
                 if source is None:

@@ -1,0 +1,26 @@
+{
+  "name": "Circus Extras",
+  "short_name": "Circus",
+  "description": "Live Circus CI builds, evaluations, logs and publishing effects.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#0c0d0f",
+  "theme_color": "#0f1013",
+  "categories": ["developer", "productivity", "utilities"],
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    {"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ],
+  "shortcuts": [
+    {"name": "Failed jobs", "url": "/#jobs/fail", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]},
+    {"name": "Running jobs", "url": "/#jobs/run", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]},
+    {"name": "Repositories", "url": "/#repos", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]},
+    {"name": "Workers", "url": "/#workers", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]}
+  ]
+}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Full-bleed tile for launchers that mask icons; the clown stays in the central safe zone. -->
+  <rect width="64" height="64" fill="#141518"/>
+  <g transform="translate(12.8 12.8) scale(0.6)">
+    <g stroke="#1b1d22" stroke-width="2" stroke-linejoin="round">
+      <circle cx="12" cy="31" r="9.5" fill="#4c8dff"/>
+      <circle cx="52" cy="31" r="9.5" fill="#4c8dff"/>
+      <circle cx="9" cy="41" r="7" fill="#4c8dff"/>
+      <circle cx="55" cy="41" r="7" fill="#4c8dff"/>
+      <circle cx="32" cy="38" r="18" fill="#f7f7f8"/>
+      <path d="M20 25 L32 3.5 L44 25 Z" fill="#46c07e"/>
+      <rect x="17" y="22.5" width="30" height="5" rx="2.5" fill="#2f8a59"/>
+      <circle cx="32" cy="4.5" r="3.6" fill="#f5a524"/>
+    </g>
+    <circle cx="25.5" cy="33" r="2.4" fill="#1b1d22"/>
+    <circle cx="38.5" cy="33" r="2.4" fill="#1b1d22"/>
+    <circle cx="32" cy="39.5" r="5.4" fill="#e5484d" stroke="#1b1d22" stroke-width="1.5"/>
+    <circle cx="30.3" cy="37.9" r="1.5" fill="#ff9a9d"/>
+    <path d="M22.5 45.5 Q32 55 41.5 45.5" fill="none" stroke="#e5484d" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -61,6 +61,11 @@ class BoardCircus:
             return {"items": rows[: params["limit"]], "total": len(rows)}
         if path.startswith("/builds/"):
             return next(row for rows in self.builds.values() for row in rows if row["id"] == path.rsplit("/", 1)[1])
+        if path == "/builds" and "status" in params:
+            rows = [dict(row, evaluation_id=eid) for eid, rows in self.builds.items() for row in rows
+                    if row["status"] == params["status"]]
+            start = params["offset"]
+            return {"items": rows[start : start + params["limit"]], "total": len(rows)}
         if path == "/builds" and "evaluation_id" not in params:
             rows = [row for rows in self.builds.values() for row in rows if params["job_name"] in row["job_name"]]
             start = params["offset"]
@@ -168,6 +173,23 @@ class BoardTests(unittest.TestCase):
         self.assertIsNone(board.log_source("new"))
 
 
+    def test_jobs_list_spans_all_of_circus_with_context(self):
+        circus = BoardCircus()
+        circus.evaluations = [evaluation("a"), evaluation("b")]
+        circus.builds = {
+            "a": [build("a1", "running", "2026-11-30T10:00:00Z"), build("a2", "dependency_failed", "2026-11-30T09:00:00Z")],
+            "b": [build("b1", "running", "2026-11-30T11:00:00Z"), build("b2", "failed", "2026-11-30T12:00:00Z")],
+        }
+        board = Board(circus)
+        board.snapshot()
+        running = board.jobs("run")
+        self.assertEqual((running["total"], [entry["job"]["id"] for entry in running["jobs"]]), (2, ["b1", "a1"]))
+        self.assertEqual(running["jobs"][0]["evaluation"]["project"], "demo")
+        failed = board.jobs("fail")
+        self.assertEqual(sorted(entry["job"]["id"] for entry in failed["jobs"]), ["a2", "b2"])
+        self.assertEqual(failed["total"], 2)
+
+
 class SignedOutCircus:
     def get(self, path, cookie=None, **params):
         raise HTTPError(path, 401, "Unauthorized", {}, BytesIO())
@@ -218,6 +240,18 @@ class BoardRouteTests(unittest.TestCase):
                 run = json.load(response)[0]
             self.assertEqual((run["repository"], run["effects"][0]["after"], run["effects"][0]["log"]),
                              ("o/r", ["publish.b"], True))
+
+    def test_pwa_assets_are_served(self):
+        url = self.serve(BoardCircus())
+        with urlopen(url + "/manifest.webmanifest", timeout=5) as response:
+            self.assertEqual(response.headers["Content-Type"], "application/manifest+json")
+            manifest = json.load(response)
+        self.assertEqual(manifest["display"], "standalone")
+        for icon in manifest["icons"]:
+            with urlopen(url + icon["src"], timeout=5) as response:
+                self.assertEqual(response.headers["Content-Type"], icon["type"])
+        with urlopen(url + "/sw.js", timeout=5) as response:
+            self.assertIn("javascript", response.headers["Content-Type"])
 
     def test_stream_reports_sign_out_and_closes(self):
         with urlopen(self.serve(SignedOutCircus()) + "/board/stream", timeout=5) as response:
