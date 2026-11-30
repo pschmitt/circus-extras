@@ -327,7 +327,7 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
-    parser.add_argument("--project", required=True)
+    parser.add_argument("--project")
     parser.add_argument("--api", required=True)
     parser.add_argument("--api-token-file", required=True)
     parser.add_argument("--github-token-file", required=True)
@@ -335,12 +335,21 @@ def main():
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--pr-author-ids-file", type=Path)
-    parser.add_argument("--jobset", dest="jobsets", action="append", required=True)
+    parser.add_argument("--jobset", dest="jobsets", action="append")
     parser.add_argument("--publish-prs", action="store_true")
     parser.add_argument("--pr-checks", choices=("none", "build-and-e2e", "e2e"), default="none")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", args.repository):
         parser.error("--repository must be a GitHub owner/name")
+    if args.project is None:
+        # Legacy units only passed an explicit jobset for the branch-only bridge.
+        if args.jobsets is None and args.pr_author_ids_file is not None:
+            args.publish_prs = True
+            args.pr_checks = "build-and-e2e"
+        args.project = args.repository.split("/", 1)[1].replace(".", "-")
+        args.jobsets = args.jobsets or ["main", "main-arm"]
+    if not args.jobsets:
+        parser.error("--project requires at least one --jobset")
     if args.publish_prs and args.pr_author_ids_file is None:
         parser.error("--publish-prs requires --pr-author-ids-file")
     if args.pr_checks != "none" and not args.publish_prs:
