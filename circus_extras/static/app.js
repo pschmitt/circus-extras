@@ -1616,6 +1616,7 @@ function renderPalette() {
   list.replaceChildren();
   if (!items.length) {
     list.append(el("div", "palette-empty", query.length >= 2 ? "Nothing matches yet; searching every build…" : "Type a repository, commit, job, worker or page."));
+    holdPaletteHeight();
     return;
   }
   let section = null;
@@ -1642,6 +1643,16 @@ function renderPalette() {
     list.append(node);
   });
   highlightPalette();
+  holdPaletteHeight();
+}
+
+// Phones: the palette is a bottom sheet sized to its content, so a shorter
+// result list would move the sheet's top edge and the search box with it.
+// While it is open, the sheet keeps the tallest height it has had.
+const phoneScreen = matchMedia("(max-width: 760px)");
+function holdPaletteHeight() {
+  if (!paletteDialog.open || !phoneScreen.matches) return;
+  paletteDialog.style.minHeight = `min(${paletteDialog.offsetHeight}px, 88dvh)`;
 }
 
 function highlightPalette() {
@@ -1676,6 +1687,7 @@ function openPalette() {
   paletteInput.value = "";
   renderPalette();
   if (!paletteDialog.open) paletteDialog.showModal();
+  holdPaletteHeight();
   paletteInput.focus();
 }
 
@@ -1693,6 +1705,7 @@ paletteInput.addEventListener("keydown", event => {
   if (event.key === "Enter") { event.preventDefault(); runPalette(palette.active); }
 });
 paletteDialog.addEventListener("click", event => { if (event.target === paletteDialog) paletteDialog.close(); });
+paletteDialog.addEventListener("close", () => { paletteDialog.style.minHeight = ""; });
 document.addEventListener("keydown", event => {
   const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
