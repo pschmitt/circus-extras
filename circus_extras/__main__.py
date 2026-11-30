@@ -321,8 +321,10 @@ class Handler(BaseHTTPRequestHandler):
                 if status in {401, 403}:
                     self.write_event(message)
                     return
-            except (URLError, OSError, ValueError, KeyError):
+                self.log_error("board stream: Circus answered %s for %s", status, urlsplit(error.url).path)
+            except (URLError, OSError, ValueError, KeyError) as error:
                 message = "event: failure\ndata: 502\n\n"
+                self.log_error("board stream: %s", repr(error)[:300])
             if not self.write_event(": keep-alive\n\n" if message == last else message):
                 return
             last = message
