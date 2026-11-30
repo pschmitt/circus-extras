@@ -1,5 +1,6 @@
 """Aggregate the stock Circus API into one dashboard snapshot."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import re
 from threading import Lock
@@ -16,6 +17,7 @@ OVERVIEW_TTL = 5    # seconds one Circus overview serves every viewer of its kin
 QUICK_TTL = 60      # seconds an overview may be old for the first frame, which the next replaces
 ROLE_TTL = 30       # seconds a session's role is trusted before asking Circus again
 SUMMARY_CACHE = 4096
+FETCHERS = 8        # parallel Circus requests while computing repository history
 LOG_SEARCH = 400
 JOB_LIST = {"run": 300, "queued": 300, "fail": 200, "ok": 100}
 # The build statuses behind each state of the jobs view.
@@ -104,6 +106,7 @@ class Board:
         self.overviews = {}                                  # admin? -> (time, overview)
         self.fetching = {False: Lock(), True: Lock()}
         self.roles = {}                                      # session cookie -> (time, admin?)
+        self.computing_history = Lock()
 
     def admin(self, cookie):
         """Whether the session belongs to an admin; raises when Circus rejects it.
@@ -236,14 +239,30 @@ class Board:
             cached = self.history.get(key)
         if cached and monotonic() - cached[0] < HISTORY_TTL:
             return cached[1]
-        by_project = {}
-        for jobset_id, owner in jobsets.items():
-            if owner["project_id"] not in key:
-                continue
-            rows = self.circus.get("/evaluations", cookie=cookie, jobset_id=jobset_id, limit=HISTORY + 5)["items"]
-            by_project.setdefault(owner["project_id"], []).extend(
-                row for row in rows if row.get("pr_number") is None and not row.get("hidden")
+        # One computation at a time: the background refresh and a page load
+        # after a restart would otherwise both send hundreds of requests.
+        with self.computing_history:
+            with self.lock:
+                cached = self.history.get(key)
+            if cached and monotonic() - cached[0] < HISTORY_TTL:
+                return cached[1]
+            return self.compute_history(key, projects, jobsets, cookie)
+
+    def compute_history(self, key, projects, jobsets, cookie):
+        wanted = [(jobset_id, owner) for jobset_id, owner in jobsets.items() if owner["project_id"] in key]
+        with ThreadPoolExecutor(FETCHERS) as pool:
+            listed = pool.map(
+                lambda item: self.circus.get("/evaluations", cookie=cookie, jobset_id=item[0], limit=HISTORY + 5)["items"],
+                wanted,
             )
+            by_project = {}
+            for (jobset_id, owner), rows in zip(wanted, listed):
+                by_project.setdefault(owner["project_id"], []).extend(
+                    row for row in rows if row.get("pr_number") is None and not row.get("hidden")
+                )
+            # Fill the summary cache in parallel; the loop below then reads it.
+            rows = [row for group in by_project.values() for row in group]
+            list(pool.map(lambda row: self.summary(row, cookie), rows))
         repos = []
         for project in projects:
             # A push is evaluated once per jobset (main, main-arm, ...): one run per commit.
