@@ -201,8 +201,8 @@ button.cell:hover { transform: scale(1.25); }
 .panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; padding: 14px 16px; border-bottom: 1px solid var(--rule-soft); }
 .panel .empty { border: 0; border-radius: 0; }
-.repo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); }
-.repo { display: grid; grid-template-columns: minmax(0, 1fr) 140px 64px 64px; gap: 16px; align-items: center; width: 100%; padding: 12px 16px; border-bottom: 1px solid var(--raised); text-align: left; box-shadow: inset 3px 0 0 var(--edge, var(--queued)); }
+.repo-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.repo { display: grid; grid-template-columns: minmax(0, 1fr) 170px 76px 76px; gap: 16px; align-items: center; width: 100%; padding: 12px 16px; border-bottom: 1px solid var(--raised); text-align: left; box-shadow: inset 3px 0 0 var(--edge, var(--queued)); }
 .repo:hover, .repo[aria-pressed="true"] { background: var(--raised); }
 .repo-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .repo-name { font: 600 13px var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -212,7 +212,7 @@ button.cell:hover { transform: scale(1.25); }
 .metric span { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); white-space: nowrap; }
 .metric[data-tone="ok"] b { color: var(--ok); } .metric[data-tone="warn"] b { color: var(--warn); } .metric[data-tone="fail"] b { color: var(--fail-ink); }
 .bars { display: flex; align-items: flex-end; justify-content: flex-end; gap: 3px; height: 30px; }
-.bar-run { width: 11px; border-radius: 2px 2px 0 0; opacity: .9; }
+.bar-run { width: 14px; border-radius: 2px 2px 0 0; opacity: .9; }
 .bar-run:hover { opacity: 1; filter: brightness(1.2); }
 .bar-run.r-ok { background: var(--ok); } .bar-run.r-fail { background: var(--fail); } .bar-run.r-skip { background: var(--skip); }
 .bar-run.r-run { background: var(--run); animation: breathe 1.2s ease-in-out infinite; }
@@ -260,7 +260,6 @@ body:not([data-page="effects"]) .effects-panel { display: none; }
 body[data-page="repos"] .repos-panel,
 body[data-page="workers"] .workers-panel,
 body[data-page="effects"] .effects-panel { grid-area: auto; }
-body[data-page="repos"] .repo-grid { grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); }
 
 /* narrower screens */
 @media (max-width: 1100px) {
