@@ -343,7 +343,8 @@ function renderTotals(totals) {
     ["Total builds", fmt(totals.total), "all tracked builds"],
     ["Succeeded", fmt(totals.succeeded), totals.total ? `${Math.round(100 * totals.succeeded / totals.total)}% of all builds` : "", "ok"],
     ["Failed", fmt(totals.failed), totals.total ? `${(100 * totals.failed / totals.total).toFixed(2)}% of all builds` : "", "fail"],
-    ["Running", fmt(totals.running), `${totals.workers_online}/${totals.workers_total} workers online`, "run"],
+    ["Running", fmt(totals.running), view.data?.workers_complete && view.data.workers?.length ? poolSummary(view.data.workers)
+      : `${totals.workers_online}/${totals.workers_total} workers online`, "run"],
     ["Queued", fmt(totals.queued), "pending now"],
     ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`, `of ${fmt(finished)} finished`, "ok"],
   ];
@@ -996,9 +997,23 @@ function renderJobs() {
   $("#evals").replaceChildren(...parts);
 }
 
+function workerOffline(worker) {
+  return worker.connected === false || (worker.connected == null && /offline|disconnected/i.test(worker.status));
+}
+
+// Online workers per pool, e.g. "4 GitHub · 1 OpenStack · 2 hosts": autoscaled
+// pools leave many offline workers behind, so "7/85 online" says little.
+function poolSummary(workers) {
+  const names = {github: ["GitHub", "GitHub"], openstack: ["OpenStack", "OpenStack"], server: ["host", "hosts"]};
+  const counts = {github: 0, openstack: 0, server: 0};
+  for (const worker of workers) if (!workerOffline(worker)) counts[workerPlatform(worker.name)]++;
+  const parts = Object.entries(counts).filter(([, n]) => n).map(([kind, n]) => `${n} ${names[kind][n === 1 ? 0 : 1]}`);
+  return parts.length ? `${parts.join(" · ")} online` : "no workers online";
+}
+
 function renderWorkers(workers) {
   const busy = workers.reduce((sum, worker) => sum + worker.jobs, 0);
-  const offline = worker => worker.connected === false || (worker.connected == null && /offline|disconnected/i.test(worker.status));
+  const offline = workerOffline;
   // Sorted by name only, so rows never jump around as jobs come and go.
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base", numeric: true});
   const online = workers.filter(worker => !offline(worker)).sort(byName);
