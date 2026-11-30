@@ -363,6 +363,10 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur
 .tip[hidden] { display: none; }
 /* invisible bridge so the pointer can travel from the square to the card */
 .tip::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; bottom: -10px; z-index: -1; }
+.tip.pinned { border-color: rgba(76, 141, 255, .55); box-shadow: 0 12px 32px rgba(0, 0, 0, .5), 0 0 0 1px rgba(76, 141, 255, .25); }
+.tip.pinned .tip-name { padding-right: 22px; }
+.tip-close { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); font-size: 16px; line-height: 1; }
+.tip-close:hover { background: #262930; color: var(--ink-strong); }
 .tip-name { font: 600 12px var(--mono); color: var(--ink-strong); overflow-wrap: anywhere; }
 .tip-row { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); }
 .tip-row b { font: 500 12px var(--mono); color: var(--ink); text-align: right; }

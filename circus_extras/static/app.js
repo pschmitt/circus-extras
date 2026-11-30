@@ -1502,7 +1502,14 @@ $("#log-toggle").addEventListener("click", event => {
 
 $("#evals").addEventListener("click", event => {
   const cell = event.target.closest("button.cell, button.job-name");
-  if (cell) tail(cell.dataset.build || cell.dataset.job);
+  if (!cell) return;
+  const id = cell.dataset.build || cell.dataset.job;
+  tail(id);
+  // A click on a square also opens its card and keeps it open.
+  if (cell.matches("button.cell")) {
+    const square = document.querySelector(`[data-build="${id}"]`);
+    if (square) pinTip(square);
+  }
 });
 
 /* ---------- hover card ---------- */
@@ -1575,6 +1582,13 @@ function placeTip(target) {
   const parts = tipContent(target);
   if (!parts) return hideTip();
   tip.replaceChildren(...parts);
+  if (view.tipPinned) {
+    const close = el("button", "tip-close", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", hideTip);
+    tip.prepend(close);
+  }
   tip.hidden = false;
   const box = target.getBoundingClientRect();
   const width = tip.offsetWidth;
@@ -1587,6 +1601,13 @@ function placeTip(target) {
   tip.style.top = `${top}px`;
 }
 
+function pinTip(target) {
+  showTip(target);
+  view.tipPinned = true;
+  tip.classList.add("pinned");
+  placeTip(target);
+}
+
 function showTip(target) {
   clearTimeout(hideTimer);
   view.tipTarget = target.dataset.build || target.dataset.run;
@@ -1596,18 +1617,21 @@ function showTip(target) {
 function hideTip() {
   clearTimeout(hideTimer);
   clearTimeout(showTimer);
+  view.tipPinned = false;
+  tip.classList.remove("pinned");
   tip.hidden = true;
   view.tipTarget = null;
   view.tipHover = false;
 }
 
 function hideSoon() {
+  if (view.tipPinned) return;
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => { if (!view.tipHover) hideTip(); }, 250);
 }
 
 function refreshTip() {
-  if (!view.tipTarget || view.tipHover) return;
+  if (!view.tipTarget || (view.tipHover && !view.tipPinned) || (view.tipPinned && tip.contains(document.activeElement))) return;
   const key = view.tipTarget;
   const target = document.querySelector(`[data-build="${key}"], [data-run="${key}"]`);
   if (target) placeTip(target);
@@ -1619,7 +1643,7 @@ function tipFor(event) {
 }
 
 document.addEventListener("pointerover", event => {
-  if (event.pointerType === "touch" || view.tipHover) return;
+  if (event.pointerType === "touch" || view.tipHover || view.tipPinned) return;
   const target = tipFor(event);
   if (!target) return;
   const key = target.dataset.build || target.dataset.run;
@@ -1635,13 +1659,17 @@ document.addEventListener("pointerover", event => {
   }, tip.hidden ? SHOW_DELAY : SWITCH_DELAY);
 });
 document.addEventListener("pointerout", event => {
+  if (view.tipPinned) return;
   const target = tipFor(event);
   if (!target || target.contains(event.relatedTarget)) return;
   clearTimeout(showTimer);
   if (!tip.contains(event.relatedTarget)) hideSoon();
 });
 document.addEventListener("pointerdown", event => {
-  if (!tip.contains(event.target)) clearTimeout(showTimer);
+  if (tip.contains(event.target)) return;
+  clearTimeout(showTimer);
+  // A pinned card closes on a click elsewhere; a click on another square re-pins it there.
+  if (view.tipPinned && !event.target.closest?.("button.cell")) hideTip();
 }, true);
 tip.addEventListener("pointerenter", () => {
   clearTimeout(hideTimer);
@@ -1652,6 +1680,7 @@ tip.addEventListener("pointerleave", () => {
   hideSoon();
 });
 document.addEventListener("focusin", event => {
+  if (view.tipPinned && !tip.contains(event.target)) return;
   if (tip.contains(event.target)) {
     clearTimeout(hideTimer);
     view.tipHover = true;
@@ -1661,14 +1690,17 @@ document.addEventListener("focusin", event => {
   if (target) showTip(target);
 });
 document.addEventListener("focusout", event => {
-  if (tip.contains(event.relatedTarget)) return;
+  if (view.tipPinned || tip.contains(event.relatedTarget)) return;
   if (tipFor(event) || tip.contains(event.target)) {
     view.tipHover = false;
     hideSoon();
   }
 });
 document.addEventListener("keydown", event => { if (event.key === "Escape") hideTip(); });
-addEventListener("scroll", () => { if (!view.tipHover) hideTip(); }, {passive: true});
+addEventListener("scroll", () => {
+  if (view.tipPinned) refreshTip();  // a pinned card follows its square
+  else if (!view.tipHover) hideTip();
+}, {passive: true});
 
 /* ---------- live connection ---------- */
 
