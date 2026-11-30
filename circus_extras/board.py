@@ -260,9 +260,9 @@ class Board:
                 by_project.setdefault(owner["project_id"], []).extend(
                     row for row in rows if row.get("pr_number") is None and not row.get("hidden")
                 )
-            # Fill the summary cache in parallel; the loop below then reads it.
+            # Summaries in parallel; running evaluations are not cached, so keep them here.
             rows = [row for group in by_project.values() for row in group]
-            list(pool.map(lambda row: self.summary(row, cookie), rows))
+            summaries = dict(zip((row["id"] for row in rows), pool.map(lambda row: self.summary(row, cookie), rows)))
         repos = []
         for project in projects:
             # A push is evaluated once per jobset (main, main-arm, ...): one run per commit.
@@ -271,12 +271,12 @@ class Board:
                 commits.setdefault(row["commit_hash"], []).append(row)
             runs = []
             for commit, group in commits.items():
-                summaries = [self.summary(row, cookie) for row in group]
-                results = {summary["result"] for summary in summaries}
+                group_summaries = [summaries[row["id"]] for row in group]
+                results = {summary["result"] for summary in group_summaries}
                 if results == {"skip"}:
                     continue
                 result = next(r for r in ("fail", "run", "ok", "skip") if r in results)
-                durations = [summary["duration"] for summary in summaries]
+                durations = [summary["duration"] for summary in group_summaries]
                 runs.append({
                     "id": group[0]["id"],
                     "commit": commit,
