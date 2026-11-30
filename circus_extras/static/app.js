@@ -761,6 +761,7 @@ function renderBoard() {
 
 function jobRow(job, evaluation, multiple, target, context = false) {
   const row = el("div", context ? "job-row with-context" : "job-row");
+  row.dataset.job = job.id;
   if (job.id === target?.id) row.classList.add("selected");
   const pill = el("span", "pill", jobLabel(job));
   pill.dataset.state = job.state;
@@ -778,7 +779,8 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   const duration = el("span", "job-duration");
   if (job.state === "run" && job.started) ticker(duration, job.started);
   else duration.textContent = job.started ? human(jobDuration(job)) : "—";
-  const raw = link(`/builds/${job.id}/log`, "job-log", "log");
+  const raw = link(`/builds/${job.id}/log`, "job-log", "raw ↗");
+  raw.title = "Open the full log in a new tab";
   raw.target = "_blank";
   raw.rel = "noopener";
   if (job.state === "queued") raw.hidden = true;
@@ -943,6 +945,55 @@ function workerTile(worker) {
     item.append(list);
   }
   return item;
+}
+
+const JOB_TABS = [["fail", "failed", "failed"], ["run", "running", "running"], ["queued", "queued", "queued"], ["ok", "succeeded", "succeeded"]];
+
+async function loadJobs(state) {
+  const current = view.jobList;
+  if (current?.state === state && (current.loading || Date.now() - current.at < 5000)) return;
+  view.jobList = {...(current?.state === state ? current : {state, jobs: []}), loading: true, at: Date.now()};
+  try {
+    const response = await fetch(`/board/jobs/${state}`, {cache: "no-store"});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (view.jobsFilter !== state) return;
+    view.jobList = {...data, at: Date.now(), loading: false};
+  } catch {
+    view.jobList = {state, jobs: [], error: true, at: Date.now(), loading: false};
+  }
+  render();
+}
+
+function renderJobs() {
+  const filter = JOB_TABS.some(([key]) => key === view.jobsFilter) ? view.jobsFilter : "run";
+  const totals = view.data.totals;
+  const counts = {fail: totals.failed, run: totals.running, queued: totals.queued, ok: totals.succeeded};
+  const label = JOB_TABS.find(([key]) => key === filter)[1];
+  loadJobs(filter);
+  const listing = view.jobList?.state === filter ? view.jobList : null;
+  $("#evals-title").replaceChildren("Jobs ", el("span", "muted", `· ${label} · across Circus`));
+  const tabs = el("nav", "filters");
+  tabs.setAttribute("aria-label", "Jobs by state");
+  for (const [key, name] of JOB_TABS) {
+    const tab = link(`#jobs/${key}`, "filter", `${name} `, el("b", null, fmt(counts[key])));
+    tab.dataset.state = key;
+    if (key === filter) tab.setAttribute("aria-current", "true");
+    tabs.append(tab);
+  }
+  const target = currentTarget();
+  const list = el("div", "job-list");
+  const rows = listing?.jobs || [];
+  for (const {job, evaluation} of rows) list.append(jobRow(job, evaluation, true, target, true));
+  if (!listing || (listing.loading && !rows.length)) list.append(el("p", "empty", "Loading…"));
+  else if (listing.error) list.append(el("p", "empty", "The job list is unavailable right now."));
+  else if (!rows.length) list.append(el("p", "empty", `No ${label} jobs.`));
+  const parts = [link("#", "back", "← all evaluations"), tabs];
+  if (listing && listing.total > listing.shown) {
+    parts.push(el("p", "list-note", `Showing the newest ${fmt(listing.shown)} of ${fmt(listing.total)} ${label} jobs.`));
+  }
+  parts.push(list);
+  $("#evals").replaceChildren(...parts);
 }
 
 function renderWorkers(workers) {
@@ -1480,7 +1531,7 @@ $("#log-toggle").addEventListener("click", () => {
 let flick = null;
 for (const handle of [$(".log-head"), $(".grabber")]) {
   handle.addEventListener("touchstart", event => {
-    if (event.touches.length === 1 && !event.target.closest(".follow")) {
+    if (event.touches.length === 1) {
       flick = {y: event.touches[0].clientY, t: Date.now()};
     }
   }, {passive: true});
@@ -1502,7 +1553,9 @@ $("#log-toggle").addEventListener("click", event => {
 }, true);
 
 $("#evals").addEventListener("click", event => {
-  const cell = event.target.closest("button.cell, button.job-name");
+  // A job row opens its log; links inside it keep their own job.
+  if (event.target.closest("a") || getSelection()?.toString()) return;
+  const cell = event.target.closest("button.cell, .job-row");
   if (!cell) return;
   const id = cell.dataset.build || cell.dataset.job;
   tail(id);

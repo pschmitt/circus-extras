@@ -190,6 +190,8 @@ button.cell:hover { transform: scale(1.25); }
 .job-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 220px) 72px 36px; gap: 4px 16px; align-items: start; padding: 10px 16px; border-bottom: 1px solid var(--raised); }
 .job-row:last-child { border-bottom: 0; }
 .job-row:hover, .job-row.selected { background: var(--raised); }
+.job-row { cursor: pointer; }
+.job-row.selected { box-shadow: inset 2px 0 0 var(--run); }
 .job-row .pill { justify-self: start; margin-top: 1px; }
 .job-row.with-context { grid-template-columns: 92px minmax(0, 1fr) 76px minmax(0, 280px) 72px 36px; }
 .job-row > .job-commit, .job-row > .job-meta, .job-row > .job-duration, .job-row > .job-log { padding-top: 1px; }
