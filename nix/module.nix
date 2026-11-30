@@ -7,6 +7,7 @@
 let
   cfg = config.services.circus-extras;
   adapter = cfg.autoscaler;
+  webhook = cfg.githubWebhook;
   common = {
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" ];
@@ -72,6 +73,19 @@ in
     };
     userSessions = lib.mkEnableOption "dashboard authentication with existing Circus browser sessions";
 
+    githubWebhook = {
+      enable = lib.mkEnableOption "GitHub App webhook routing by repository";
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 8902;
+        description = "GitHub App webhook port on loopback.";
+      };
+      secretFile = lib.mkOption {
+        type = lib.types.str;
+        description = "Shared GitHub App and Circus project webhook signing secret.";
+      };
+    };
+
     autoscaler = {
       enable = lib.mkEnableOption "the separate Circus autoscaler API";
       port = lib.mkOption {
@@ -99,7 +113,31 @@ in
     };
   };
 
+  config.assertions = lib.optional webhook.enable {
+    assertion = cfg.apiKeyFile != null;
+    message = "The Circus Extras GitHub App webhook requires a read-only Circus API key.";
+  };
+
   config.systemd.services = lib.mkMerge [
+    (lib.mkIf webhook.enable {
+      circus-extras-github-webhook = common // {
+        description = "Circus GitHub App webhook router";
+        serviceConfig = serviceConfig // {
+          LoadCredential = credentials ++ [ "webhook:${webhook.secretFile}" ];
+          ExecStart = lib.escapeShellArgs [
+            (lib.getExe' cfg.package "circus-github-webhook")
+            "--circus-url"
+            cfg.circusUrl
+            "--port"
+            (toString webhook.port)
+            "--api-key-file"
+            "%d/api"
+            "--webhook-secret-file"
+            "%d/webhook"
+          ];
+        };
+      };
+    })
     (lib.mkIf cfg.enable {
       circus-extras = common // {
         description = "Circus dashboard";
