@@ -1,0 +1,58 @@
+name: Build consumer-pinned packages
+description: Realize a reviewed ARM package plan against an exact consumer lock
+inputs:
+  producer:
+    description: GitHub producer repository
+    required: true
+  consumer:
+    description: GitHub consumer repository
+    required: true
+  producer-revision:
+    description: Exact producer revision
+    required: true
+  consumer-revision:
+    description: Exact consumer revision
+    required: true
+  plan:
+    description: Producer-declared consumer plan name
+    required: true
+  fingerprint:
+    description: SHA-256 over the pinned build plan
+    required: true
+  pin-group:
+    description: Cache pin group for the plan
+    required: true
+  allowed-repositories-file:
+    description: JSON list of allowed GitHub producer repositories in the caller repository
+    required: true
+outputs:
+  paths:
+    description: Named store paths for Niks3
+    value: ${{ steps.build.outputs.paths }}
+runs:
+  using: composite
+  steps:
+    - id: build
+      shell: bash
+      env:
+        PRODUCER: ${{ inputs.producer }}
+        CONSUMER: ${{ inputs.consumer }}
+        PRODUCER_REVISION: ${{ inputs.producer-revision }}
+        CONSUMER_REVISION: ${{ inputs.consumer-revision }}
+        PLAN: ${{ inputs.plan }}
+        FINGERPRINT: ${{ inputs.fingerprint }}
+        PIN_GROUP: ${{ inputs.pin-group }}
+        ALLOWLIST: ${{ inputs.allowed-repositories-file }}
+      run: |
+        set -euo pipefail
+        jq -e --arg producer "$PRODUCER" 'index($producer) != null' "$ALLOWLIST" >/dev/null
+        outputs="$RUNNER_TEMP/circus-consumer-output-paths"
+        PYTHONPATH="$GITHUB_ACTION_PATH/../../.." python3 -m circus_extras.consumer_builds \
+          --repository "$PRODUCER" --consumer "$CONSUMER" \
+          --producer-revision "$PRODUCER_REVISION" --consumer-revision "$CONSUMER_REVISION" \
+          --plan "$PLAN" --fingerprint "$FINGERPRINT" --pin-group "$PIN_GROUP" --output "$outputs"
+        {
+          printf '%s\n' 'paths<<CIRCUS_OUTPUTS'
+          awk '{print NR-1, $0}' "$outputs"
+          printf '%s\n' CIRCUS_OUTPUTS
+        } >> "$GITHUB_OUTPUT"
