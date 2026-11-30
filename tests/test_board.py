@@ -299,5 +299,40 @@ class BoardRouteTests(unittest.TestCase):
             self.assertEqual(response.read(), b"event: failure\ndata: 401\n\n")
 
 
+class LogCircus(BoardCircus):
+    """Serves /log only for finished builds and /log/stream for running ones, like Circus."""
+
+    def open(self, path, cookie=None, timeout=15, **params):
+        build_id = path.split("/")[2]
+        row = next(row for rows in self.builds.values() for row in rows if row["id"] == build_id)
+        if path.endswith("/log/stream"):
+            return BytesIO(b"data: compiling\n\ndata: linking\n\nevent: done\ndata: Build completed\n\n")
+        if row.get("log_path"):
+            return BytesIO(b"finished log\n")
+        raise HTTPError(path, 404, "Not Found", {}, BytesIO())
+
+
+DONE, LIVE, CACHED = (f"9999999{n}-9999-9999-9999-999999999999" for n in range(3))
+
+
+class BuildLogRouteTests(unittest.TestCase):
+    serve = BoardRouteTests.serve
+
+    def test_finished_running_and_cached_build_logs(self):
+        circus = LogCircus()
+        circus.builds = {"e": [
+            dict(build(DONE, "succeeded", name="pkg"), drv_path="/a.drv", log_path="/logs/done"),
+            dict(build(LIVE, "running", name="other"), drv_path="/b.drv", log_path=None),
+            dict(build(CACHED, "succeeded", name="pkg"), drv_path="/a.drv", log_path=None),
+        ]}
+        url = self.serve(circus)
+        with urlopen(url + f"/builds/{DONE}/log", timeout=5) as response:
+            self.assertEqual(response.read(), b"finished log\n")
+        with urlopen(url + f"/builds/{LIVE}/log", timeout=5) as response:
+            self.assertEqual(response.read().splitlines()[1:], [b"compiling", b"linking"])
+        with urlopen(url + f"/builds/{CACHED}/log", timeout=5) as response:
+            self.assertEqual((response.url.rsplit("/", 2)[1], response.read()), (DONE, b"finished log\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

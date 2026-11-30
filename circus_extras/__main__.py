@@ -40,6 +40,9 @@ BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
 PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
 BOARD_EVALUATION = re.compile(rf"/board/evaluations/({ID})")
 LOG_SOURCE = re.compile(rf"/board/builds/({ID})/log-source")
+BUILD_LOG = re.compile(rf"/builds/({ID})/log")
+LIVE_LOG_IDLE = 2        # seconds of silence that end a snapshot of a live log
+LIVE_LOG_LIMIT = 8 * 1024 * 1024
 BOARD_JOBS = re.compile(r"/board/jobs/(run|queued|fail|ok)")
 EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za-z0-9_.+-]{0,120})/log")
 EFFECT_LOG_TAIL = 512 * 1024
@@ -177,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
                 effects = next((row["effects"] for row in recent_effects(self.options.effects_directory)
                                 if row["commit"] == commit), [])
                 self.json({"evaluations": evaluations, "effects": {commit: effects}})
+            elif (match := BUILD_LOG.fullmatch(path)):
+                self.build_log(match[1])
             elif path in DASHBOARD_ROUTES or BUILD_ROUTE.fullmatch(path):
                 self.proxy(path)
             elif PROJECT_ROUTE.fullmatch(path):
@@ -247,6 +252,57 @@ class Handler(BaseHTTPRequestHandler):
             return True
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             return False
+
+    def build_log(self, build_id):
+        """The build's log as text, also while it runs or when it came from the cache.
+
+        Circus serves /log only for finished builds with a log file. A running
+        build's log is read from its live stream until it pauses; a build whose
+        output was substituted redirects to the log of the build that produced it.
+        """
+        cookie = self.dashboard_cookie()
+        try:
+            with self.circus.open(f"/builds/{build_id}/log", cookie=cookie) as response:
+                self.respond(200, "text/plain; charset=utf-8", response.read())
+                return
+        except HTTPError as error:
+            error.close()
+            if error.code != 404:
+                raise
+        build = self.circus.get(f"/builds/{build_id}", cookie=cookie)
+        if build.get("status") == "running":
+            self.respond(200, "text/plain; charset=utf-8", self.live_log(build_id, cookie))
+            return
+        source = self.board.log_source(build_id, cookie)
+        if source and source["id"] != build_id:
+            self.redirect(f"/builds/{source['id']}/log")
+        else:
+            self.respond(404, "text/plain; charset=utf-8", b"No log was recorded for this build.\n")
+
+    def live_log(self, build_id, cookie):
+        lines = [b"# live log so far (the build is still running; reload for more)\n"]
+        size = 0
+        event = None
+        try:
+            with self.circus.open(f"/builds/{build_id}/log/stream", cookie=cookie, timeout=LIVE_LOG_IDLE) as stream:
+                for raw in stream:
+                    line = raw.rstrip(b"\r\n")
+                    if line.startswith(b"event:"):
+                        event = line[6:].strip()
+                    elif line.startswith(b"data:") and event != b"done":
+                        data = line[5:]
+                        lines.append((data[1:] if data.startswith(b" ") else data) + b"\n")
+                        size += len(data)
+                    elif not line:
+                        if event == b"done":
+                            break
+                        event = None
+                    if size > LIVE_LOG_LIMIT:
+                        lines.append(b"# ... truncated\n")
+                        break
+        except (TimeoutError, OSError):
+            pass  # the stream went quiet: return what we have
+        return b"".join(lines)
 
     def proxy(self, path):
         with self.circus.open(path, cookie=self.dashboard_cookie()) as response:

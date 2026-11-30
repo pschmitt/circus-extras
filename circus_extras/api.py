@@ -30,7 +30,7 @@ class Circus:
         self.key_file = Path(key_file) if key_file else None
         self.opener = build_opener(NoRedirects())
 
-    def open(self, path, *, cookie=None, **params):
+    def open(self, path, *, cookie=None, timeout=15, **params):
         url = self.url + path
         if params:
             url += "?" + urlencode(params)
@@ -39,7 +39,7 @@ class Circus:
             headers["Cookie"] = cookie
         elif self.key_file is not None:
             headers["Authorization"] = "Bearer " + self.key_file.read_text().strip()
-        return self.opener.open(Request(url, headers=headers), timeout=15)
+        return self.opener.open(Request(url, headers=headers), timeout=timeout)
 
     def get(self, path, *, cookie=None, **params):
         with self.open(path, cookie=cookie, **params) as response:
