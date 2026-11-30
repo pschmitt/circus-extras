@@ -118,8 +118,8 @@ class ReconcileTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", github_token_file=token,
-                                   api_token_file=token, api="http://localhost")
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token,
+                                   api_token_file=token, api="http://localhost", publish_prs=True)
             foreign = TRUSTED_PR | {"number": 18, "user": {"login": "someone-else", "id": 456}}
             with patch.object(bridge, "branch_head", return_value="b" * 40), \
                  patch.object(bridge, "request", return_value=[TRUSTED_PR, foreign]), \
@@ -132,7 +132,7 @@ class ReconcileTest(unittest.TestCase):
     def test_pending_status_is_not_reposted_each_poll(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
-                repository="pschmitt/stricknani", pr_author_ids_file="unused", state_dir=Path(directory),
+                repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                 github_token_file="unused", api_token_file=Path(directory) / "api",
                 api="http://localhost", secrets_file="unused", runtime_dir=directory,
             )
@@ -148,7 +148,7 @@ class ReconcileTest(unittest.TestCase):
     def test_success_status_follows_copy_and_current_head_check(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
-                repository="pschmitt/stricknani", pr_author_ids_file="unused", state_dir=Path(directory),
+                repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                 github_token_file="unused", api_token_file=Path(directory) / "api",
                 api="http://localhost", secrets_file="unused", runtime_dir=directory,
             )
@@ -165,7 +165,7 @@ class ReconcileTest(unittest.TestCase):
     def test_failed_circus_build_marks_status_without_upload(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
-                repository="pschmitt/stricknani", pr_author_ids_file="unused", state_dir=Path(directory),
+                repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                 github_token_file="unused", api_token_file=Path(directory) / "api",
                 api="http://localhost", secrets_file="unused", runtime_dir=directory,
             )
@@ -181,7 +181,7 @@ class ReconcileTest(unittest.TestCase):
 
     def test_pr_publication_uses_its_own_status_and_exact_pr_identity(self):
         with tempfile.TemporaryDirectory() as directory:
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", state_dir=Path(directory),
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                                    github_token_file="unused", secrets_file="unused", runtime_dir=directory)
             with patch.object(bridge, "github_status") as status, \
                  patch.object(bridge, "project_outputs", return_value={"main-default": PATH_X86}) as outputs, \
@@ -198,7 +198,7 @@ class ReconcileTest(unittest.TestCase):
 
     def test_pr_that_changes_during_upload_does_not_report_success(self):
         with tempfile.TemporaryDirectory() as directory:
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", state_dir=Path(directory),
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                                    github_token_file="unused", secrets_file="unused", runtime_dir=directory)
             with patch.object(bridge, "github_status") as status, \
                  patch.object(bridge, "project_outputs", return_value={"main-default": PATH_X86}), \
@@ -232,7 +232,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status") as status, \
                  patch.object(bridge, "request", side_effect=[READY_STATUS, None, READY_STATUS, READY_RUN, None,
@@ -256,7 +256,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             changed = TRUSTED_PR | {"head": TRUSTED_PR["head"] | {"sha": "b" * 40}}
             with patch.object(bridge, "pull_request", return_value=changed), \
                  patch.object(bridge, "request", return_value=READY_STATUS) as request:
@@ -267,7 +267,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             with patch.object(bridge, "pull_request") as pr, \
                  patch.object(bridge, "request", return_value={"statuses": []}):
                 bridge.dispatch_pr_consumers(args, REVISION, 17)
@@ -277,7 +277,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/declaroid", pr_author_ids_file="unused",
+            args = SimpleNamespace(repository="pschmitt/declaroid", project="declaroid", jobsets=("main", "main-arm"), pr_checks="e2e", pr_author_ids_file="unused",
                                    github_token_file=token, state_dir=Path(directory))
             pr = TRUSTED_PR | {"head": TRUSTED_PR["head"] | {"repo": {"full_name": args.repository}}}
             with patch.object(bridge, "pull_request", return_value=pr), \
@@ -293,7 +293,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             running = {"workflow_runs": [READY_RUN["workflow_runs"][0] | {"status": "in_progress", "conclusion": None}]}
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status"), \
@@ -311,7 +311,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status"), \
                  patch.object(bridge, "request", side_effect=[READY_STATUS, None, READY_STATUS, READY_RUN,
@@ -327,7 +327,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             failed = {"workflow_runs": [READY_RUN["workflow_runs"][0] | {"conclusion": "failure"}]}
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status") as status, \

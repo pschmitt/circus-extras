@@ -161,10 +161,10 @@ def publish_outputs(paths, repository, revision, pr_number=None, token_file=None
 
 
 def copy_outputs(paths, repository, revision, secret_file, runtime_dir, pr_number=None, token_file=None, author_file=None):
-    project_name = repository.split("/", 1)[1]
+    owner, project_name = repository.split("/", 1)
     scope = "-pr" if pr_number is not None else ""
     entry = json.loads(Path(secret_file).read_text())[f"niks3-{project_name}{scope}-publisher"]
-    expected = False if pr_number is not None else {"and": ["isDefaultBranch", {"isOwner": "pschmitt"}, {"isRepo": project_name}]}
+    expected = False if pr_number is not None else {"and": ["isDefaultBranch", {"isOwner": owner}, {"isRepo": project_name}]}
     if (pr_number is not None and entry.get("condition") is not False) or (
         pr_number is None and entry.get("condition") != expected
     ):
@@ -185,6 +185,8 @@ def copy_outputs(paths, repository, revision, secret_file, runtime_dir, pr_numbe
 
 def dispatch_pr_consumers(args, revision, pr_number):
     """Sequence PR consumers without occupying a GitHub runner while waiting."""
+    if args.pr_checks == "none":
+        return
 
     def marker_for(workflow):
         return args.state_dir / f"pr-{pr_number}-{revision}-{workflow}.dispatched"
@@ -230,16 +232,17 @@ def dispatch_pr_consumers(args, revision, pr_number):
             return "pending"
         return "success" if matching.get("conclusion") == "success" else "failure"
 
-    if not marker_for("build.yaml").exists():
-        if args.repository == "pschmitt/declaroid":
-            workflow = "e2e.yml"
-            if not marker_for(workflow).exists():
-                report("pending", "Waiting for PR end-to-end checks")
-                dispatch(workflow)
-                return
-            e2e_result = result(workflow, "Circus PR E2E")
-            report(e2e_result, "PR end-to-end checks " + e2e_result)
+    if args.pr_checks == "e2e":
+        workflow = "e2e.yml"
+        if not marker_for(workflow).exists():
+            report("pending", "Waiting for PR end-to-end checks")
+            dispatch(workflow)
             return
+        e2e_result = result(workflow, "Circus PR E2E")
+        report(e2e_result, "PR end-to-end checks " + e2e_result)
+        return
+
+    if not marker_for("build.yaml").exists():
         report("pending", "Waiting for PR artifact checks")
         dispatch("build.yaml")
         return
@@ -269,7 +272,7 @@ def reconcile_source(args, get, revision, pr_number=None):
         github_status(args.repository, revision, args.github_token_file, "pending", "Waiting for Circus artifacts", context=context)
         pending.touch()
     try:
-        paths = project_outputs(get, revision, args.repository.split("/", 1)[1], pr_number, getattr(args, "jobsets", ("main", "main-arm")))
+        paths = project_outputs(get, revision, args.project, pr_number, args.jobsets)
     except BuildFailed as error:
         if not failed.exists():
             github_status(args.repository, revision, args.github_token_file, "failure", str(error), context=context)
@@ -297,7 +300,7 @@ def reconcile(args):
         return request(url + "?" + urllib.parse.urlencode(params), api_token)
 
     reconcile_source(args, get, branch_head(args.repository))
-    if args.repository != "pschmitt/stricknani":
+    if not args.publish_prs:
         return
     token = Path(args.github_token_file).read_text().strip()
     allowed_authors = author_ids(args.pr_author_ids_file)
@@ -323,7 +326,8 @@ def main():
         publish_outputs(json.loads(sys.argv[4]), sys.argv[2], sys.argv[3], number or None, sys.argv[6], sys.argv[7])
         return
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repository", default="pschmitt/stricknani")
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--project", required=True)
     parser.add_argument("--api", required=True)
     parser.add_argument("--api-token-file", required=True)
     parser.add_argument("--github-token-file", required=True)
@@ -331,13 +335,16 @@ def main():
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--pr-author-ids-file", type=Path)
-    parser.add_argument("--jobset", dest="jobsets", action="append")
+    parser.add_argument("--jobset", dest="jobsets", action="append", required=True)
+    parser.add_argument("--publish-prs", action="store_true")
+    parser.add_argument("--pr-checks", choices=("none", "build-and-e2e", "e2e"), default="none")
     args = parser.parse_args()
-    args.jobsets = args.jobsets or ["main", "main-arm"]
-    if args.repository not in {"pschmitt/stricknani", "pschmitt/monarch", "pschmitt/circus", "pschmitt/declaroid"}:
-        raise ValueError("the bridge is restricted to configured repositories")
-    if args.repository in {"pschmitt/stricknani", "pschmitt/declaroid"} and args.pr_author_ids_file is None:
-        raise ValueError("the PR bridge requires the trusted PR author list")
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", args.repository):
+        parser.error("--repository must be a GitHub owner/name")
+    if args.publish_prs and args.pr_author_ids_file is None:
+        parser.error("--publish-prs requires --pr-author-ids-file")
+    if args.pr_checks != "none" and not args.publish_prs:
+        parser.error("--pr-checks requires --publish-prs")
     args.state_dir.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO)
     while True:
