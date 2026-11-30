@@ -1893,8 +1893,19 @@ function connect() {
     setInterval(() => { if (!document.hidden) poll(); }, 5000);
     return;
   }
+  openStream();
+}
+
+// The browser retries a dropped stream by itself, but gives up for good when
+// a reconnect gets an error status, like the proxy's 502 while the dashboard
+// restarts. Then open a new stream, waiting a little longer each time.
+let streamRetry = 1000;
+function openStream() {
   const stream = new EventSource("/board/stream");
-  stream.onmessage = ({data}) => accept(JSON.parse(data));
+  stream.onmessage = ({data}) => {
+    streamRetry = 1000;
+    accept(JSON.parse(data));
+  };
   stream.addEventListener("failure", ({data}) => {
     if (data === "401" || data === "403") {
       stream.close();
@@ -1903,7 +1914,12 @@ function connect() {
       setLive("error", "Circus unavailable");
     }
   });
-  stream.onerror = () => setLive("connecting", "reconnecting");
+  stream.onerror = () => {
+    setLive("connecting", "reconnecting");
+    if (stream.readyState !== EventSource.CLOSED) return;
+    setTimeout(openStream, streamRetry);
+    streamRetry = Math.min(streamRetry * 2, 15000);
+  };
 }
 
 setInterval(() => {
