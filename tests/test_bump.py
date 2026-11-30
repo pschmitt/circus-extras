@@ -27,7 +27,7 @@ class FakeCircus:
         self.bumps = []
 
     def get(self, path, *, cookie=None, **params):
-        if path == "/users/me":
+        if path == "/me":
             if not cookie:
                 raise HTTPError(path, 401, "unauthorized", {}, None)
             return {"role": self.role}

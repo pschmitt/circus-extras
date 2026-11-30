@@ -14,7 +14,7 @@ def may_bump(circus, cookie):
     """Whether the Circus user behind the browser session may bump builds."""
     if not cookie:
         return False
-    return circus.get("/users/me", cookie=cookie).get("role") in BUMPERS
+    return circus.get("/me", cookie=cookie).get("role") in BUMPERS
 
 
 def pending(circus, cookie, limit, **params):
