@@ -73,7 +73,7 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 .stat span { font-size: 0.75rem; color: var(--muted); }
 .stat strong { font-size: 1.625rem; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--ink-strong); white-space: nowrap; }
 .pools { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; }
-.pool { display: inline-flex; align-items: center; gap: 4px; }
+.pool { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .stat small { font-size: 0.75rem; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat[data-tone="ok"] strong { color: var(--ok); }
 .stat[data-tone="fail"] strong { color: var(--fail-ink); }

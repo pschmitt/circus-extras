@@ -1024,10 +1024,9 @@ function poolSummary(workers) {
   line.title = pools.map(([kind, n]) => `${n} ${PLATFORMS[kind].title}`).join(", ") + " online";
   for (const [kind, n] of pools) {
     const pool = el("span", "pool");
-    pool.append(kindIcon(kind), String(n));
+    pool.append(`${n}×`, kindIcon(kind));
     line.append(pool);
   }
-  line.append("online");
   return line;
 }
 
