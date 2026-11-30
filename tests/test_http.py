@@ -28,6 +28,7 @@ class ServerTests(unittest.TestCase):
             scan_limit=100,
             ready_target=9,
             qemu_overflow=False,
+            stock_arm_state_file=None,
             user_sessions=False,
             adapter_only=False,
             exact_output_project=[],

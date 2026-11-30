@@ -1,4 +1,5 @@
 from argparse import ArgumentParser
+from datetime import datetime, timezone
 from functools import partial
 from hmac import compare_digest
 from http.cookies import SimpleCookie
@@ -9,7 +10,7 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
-from .api import Circus, assigned_workers, exact_output, ready_queue
+from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
 
 
 ASSETS = {
@@ -166,6 +167,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.endswith("/workers"):
             self.json(assigned_workers(self.circus, self.worker_client))
+        elif self.options.stock_arm_state_file is not None and "features" not in query:
+            state = json.loads(self.options.stock_arm_state_file.read_bytes())
+            age = datetime.now(timezone.utc).timestamp() - state["updated_at"]
+            if not 0 <= age <= 90 or type(state["inflight"]) is not int or state["inflight"] < 0:
+                raise ValueError("Stale or invalid native ARM launch state")
+            self.json(arm_overflow_queue(
+                self.circus, self.worker_client, state["inflight"],
+                self.options.scan_limit, self.options.ready_target,
+            ))
         elif self.options.qemu_overflow and "features" not in query:
             self.json(self.circus.get("/operator/queue"))
         else:
@@ -192,6 +202,7 @@ def main():
     parser.add_argument("--scan-limit", default=100, type=int)
     parser.add_argument("--ready-target", default=9, type=int)
     parser.add_argument("--qemu-overflow", action="store_true", help="Use the scheduler's QEMU overflow report")
+    parser.add_argument("--stock-arm-state-file", type=Path, help="Use stock ARM scheduling with the native dispatch receipts")
     parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
     parser.add_argument("--user-sessions", action="store_true", help="Use Circus browser sessions for the dashboard")
     parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
@@ -203,6 +214,8 @@ def main():
         parser.error("--adapter-only requires --autoscaler-key-file")
     if options.scan_limit < 1 or options.ready_target < 1:
         parser.error("scan limits must be positive")
+    if options.stock_arm_state_file and (options.qemu_overflow or not options.autoscaler_key_file):
+        parser.error("--stock-arm-state-file requires the autoscaler and replaces --qemu-overflow")
     circus = Circus(options.circus_url, options.api_key_file)
     worker_client = Circus(options.circus_url, options.worker_key_file)
     handler = partial(Handler, circus=circus, worker_client=worker_client, options=options)

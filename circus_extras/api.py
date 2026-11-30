@@ -2,6 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -122,6 +123,63 @@ def ready_queue(circus, system, features, scan_limit, target):
             if ready >= target:
                 break
     return [{"system": system, "count": ready}]
+
+
+def arm_overflow_queue(circus, worker_client, native_launches, scan_limit, target, grace_seconds=600):
+    """Sample ready ARM jobs whose admission class permits QEMU."""
+    native_feature = "circus-extras-native-arm"
+    overflow_feature = "circus-extras-qemu-arm"
+    blocked_feature = "circus-extras-block-qemu-arm"
+    qemu_features = {native_feature, overflow_feature}
+    system = "aarch64-linux"
+    if native_launches:
+        return [{"system": system, "qemu_overflow_count": 0}]
+
+    now = datetime.now(timezone.utc)
+    active = list(circus.builds("running", system=system, limit=10_000, complete=True))
+    assignments = Counter(build.get("agent_machine_id") for build in active)
+    native_free = []
+    sessions = worker_client.get("/admin/builders/sessions/connected")
+    for session in sessions:
+        if (
+            system in session["systems"]
+            and max(session["current_jobs"], assignments[session["machine_id"]]) < session["max_jobs"]
+            and not session.get("revoked_at")
+            and (
+                not session.get("disabled_until")
+                or datetime.fromisoformat(session["disabled_until"].replace("Z", "+00:00")) <= now
+            )
+        ):
+            supported = set(session["supported_features"])
+            mandatory = set(session["mandatory_features"])
+            if overflow_feature not in mandatory:
+                native_free.append((supported, mandatory))
+
+    running = {build["drv_path"] for build in active}
+    cutoff = now - timedelta(seconds=grace_seconds)
+    seen = set()
+    count = 0
+    for build in circus.builds("pending", system=system, limit=scan_limit):
+        required = set(build["required_features"])
+        if overflow_feature not in required or blocked_feature in required:
+            continue
+        features = set(build.get("effective_features") or required)
+        if (
+            build["is_aggregate"]
+            or build["drv_path"] in running
+            or build["drv_path"] in seen
+            or datetime.fromisoformat(build["created_at"].replace("Z", "+00:00")) > cutoff
+            or not qemu_features.issuperset(features)
+            or any(mandatory <= features <= supported for supported, mandatory in native_free)
+        ):
+            continue
+        dependencies = circus.get(f"/builds/{build['id']}/dependencies")
+        if all(dependency["status"] == "succeeded" for dependency in dependencies):
+            seen.add(build["drv_path"])
+            count += 1
+            if count >= target:
+                break
+    return [{"system": system, "qemu_overflow_count": count}]
 
 
 def assigned_workers(circus, worker_client):

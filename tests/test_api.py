@@ -1,6 +1,6 @@
 import unittest
 
-from circus_extras.api import Circus, assigned_workers, ready_queue
+from circus_extras.api import Circus, arm_overflow_queue, assigned_workers, ready_queue
 
 
 class FakeCircus(Circus):
@@ -10,7 +10,7 @@ class FakeCircus(Circus):
         self.sessions = sessions
 
     def get(self, path, **params):
-        if path == "/admin/builders/sessions":
+        if path in {"/admin/builders/sessions", "/admin/builders/sessions/connected"}:
             return self.sessions
         if path == "/builds":
             builds = self.rows[params["status"]]
@@ -34,6 +34,28 @@ def build(name, *, drv=None, features=(), aggregate=False, machine=None):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_qemu_waits_for_native_and_rejects_untrusted_arm(self):
+        native_feature = "circus-extras-native-arm"
+        qemu_feature = "circus-extras-qemu-arm"
+        allowed = dict(
+            build("allowed", features=(native_feature, qemu_feature)),
+            system="aarch64-linux", created_at="2020-01-01T00:00:00Z",
+        )
+        untrusted = dict(
+            allowed, id="untrusted", drv_path="untrusted",
+            required_features=(qemu_feature, "circus-extras-block-qemu-arm"),
+        )
+        circus = FakeCircus(pending=[allowed, untrusted])
+        count = lambda inflight: arm_overflow_queue(circus, circus, inflight, 10, 2)[0]["qemu_overflow_count"]
+        self.assertEqual(count(1), 0)
+        self.assertEqual(count(0), 1)
+        circus.sessions = [{
+            "machine_id": "native", "systems": ["aarch64-linux"], "current_jobs": 0,
+            "max_jobs": 2, "supported_features": [native_feature, qemu_feature],
+            "mandatory_features": [native_feature],
+        }]
+        self.assertEqual(count(0), 0)
+
     def test_ready_count_ignores_blocked_and_incompatible_work(self):
         circus = FakeCircus(
             pending=[
