@@ -183,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(self.circus.get("/operator/queue"))
         else:
             features = [feature for feature in query.get("features", [""])[0].split(",") if feature]
+            if self.options.stock_arm_state_file is not None and self.options.system == "x86_64-linux":
+                features.extend(("circus-extras-native-kvm", "circus-extras-block-native-kvm"))
             self.json(
                 ready_queue(
                     self.circus,

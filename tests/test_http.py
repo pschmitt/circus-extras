@@ -63,6 +63,20 @@ class ServerTests(unittest.TestCase):
         self.addCleanup(result.exception.close)
         self.assertEqual(result.exception.code, 404)
 
+    def test_stock_x86_queue_counts_generic_work_with_policy_features(self):
+        self.options.stock_arm_state_file = Path("unused-for-x86")
+        self.circus.rows["pending"] = [
+            build("trusted", features=("circus-extras-native-kvm",)),
+            build("untrusted", features=("circus-extras-block-native-kvm",)),
+            build("kvm", features=("kvm", "circus-extras-native-kvm")),
+        ]
+        request = Request(
+            self.url + "/api/v1/operator/queue?features=big-parallel",
+            headers={"Authorization": "Bearer test-only-key"},
+        )
+        with urlopen(request, timeout=2) as response:
+            self.assertEqual(json.load(response), [{"system": "x86_64-linux", "count": 2}])
+
     def test_private_adapter_does_not_serve_the_dashboard(self):
         self.options.adapter_only = True
         with self.assertRaises(HTTPError) as result:
