@@ -30,6 +30,7 @@ class ServerTests(unittest.TestCase):
             qemu_overflow=False,
             user_sessions=False,
             adapter_only=False,
+            exact_output_project=[],
         )
         self.options = options
         handler = partial(Handler, circus=circus, worker_client=circus, options=options)
@@ -82,3 +83,43 @@ class ServerTests(unittest.TestCase):
         )
         with urlopen(request, timeout=2) as response:
             self.assertEqual(json.load(response), {})
+
+    def test_exact_output_uses_only_the_requested_branch_commit(self):
+        self.options.adapter_only = True
+        self.options.exact_output_project = ["project"]
+        commit = "a" * 40
+        output = "/nix/store/example-build"
+        evaluation = {
+            "commit_hash": commit,
+            "source_scope": "branch:main",
+            "hidden": False,
+            "pr_number": None,
+            "pr_head_branch": None,
+            "pr_base_branch": None,
+        }
+
+        def items(path, **params):
+            if path == "/projects":
+                return [{"id": "project-id", "name": "project"}]
+            if path == "/projects/project-id/jobsets":
+                return [{"id": "jobset-id", "name": "main", "branch": "main"}]
+            if path == "/evaluations":
+                return [
+                    dict(evaluation, id="pr", pr_number=1),
+                    dict(evaluation, id="other-commit", commit_hash="b" * 40),
+                    dict(evaluation, id="branch"),
+                ]
+            self.assertEqual(
+                params,
+                {"evaluation_id": "branch", "job_name": "hosts.example", "status": "succeeded"},
+            )
+            return [{"build_output_path": output}]
+
+        self.circus.items = items
+        endpoint = self.url + "/job/project/main/hosts.example/latest"
+        with urlopen(endpoint + "?commit=" + commit, timeout=2) as response:
+            self.assertEqual(json.load(response), output)
+        with self.assertRaises(HTTPError) as result:
+            urlopen(endpoint + "?commit=" + "c" * 40, timeout=2)
+        self.addCleanup(result.exception.close)
+        self.assertEqual(result.exception.code, 404)

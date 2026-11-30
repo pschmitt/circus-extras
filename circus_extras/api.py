@@ -44,6 +44,17 @@ class Circus:
         with self.open(path, cookie=cookie, **params) as response:
             return json.load(response)
 
+    def items(self, path, **params):
+        offset = 0
+        while True:
+            page = self.get(path, offset=offset, limit=100, **params)
+            yield from page["items"]
+            offset += len(page["items"])
+            if offset >= page["total"]:
+                return
+            if not page["items"]:
+                raise ValueError("Incomplete Circus response")
+
     def builds(self, status, *, system=None, limit=100, complete=False):
         params = {"status": status, "limit": min(limit, 100)}
         if system:
@@ -58,6 +69,29 @@ class Circus:
                 raise ValueError("Unable to verify a complete assignment inventory")
             if not items or offset >= result["total"]:
                 return
+
+
+def exact_output(circus, project_name, jobset_name, job_name, commit):
+    project = next((row for row in circus.items("/projects") if row["name"] == project_name), None)
+    if project is None:
+        return None
+    jobsets = circus.items(f"/projects/{project['id']}/jobsets")
+    jobset = next((row for row in jobsets if row["name"] == jobset_name), None)
+    if jobset is None:
+        return None
+    scope = "branch:" + (jobset["branch"] or "main")
+    evaluations = circus.items("/evaluations", jobset_id=jobset["id"], status="completed")
+    evaluation = next((
+        row for row in evaluations
+        if row["commit_hash"] == commit
+        and row["source_scope"] == scope
+        and not row["hidden"]
+        and all(row[field] is None for field in ("pr_number", "pr_head_branch", "pr_base_branch"))
+    ), None)
+    if evaluation is None:
+        return None
+    builds = circus.items("/builds", evaluation_id=evaluation["id"], job_name=job_name, status="succeeded")
+    return next((row["build_output_path"] for row in builds if row["build_output_path"]), None)
 
 
 def ready_queue(circus, system, features, scan_limit, target):

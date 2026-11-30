@@ -9,7 +9,7 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
-from .api import Circus, assigned_workers, ready_queue
+from .api import Circus, assigned_workers, exact_output, ready_queue
 
 
 ASSETS = {
@@ -28,6 +28,7 @@ BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
 PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
+OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
 SESSION_COOKIES = ("circus_user_session", "circus_session")
 
 
@@ -88,6 +89,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in {"/api/v1/operator/queue", "/api/v1/operator/workers"}:
                 self.autoscaler(path, parse_qs(url.query, keep_blank_values=True))
+            elif (match := OUTPUT_ROUTE.fullmatch(path)) and match[1] in self.options.exact_output_project:
+                self.output(match.groups(), parse_qs(url.query, keep_blank_values=True))
             elif self.options.adapter_only:
                 self.send_error(404)
             elif path in ASSETS:
@@ -135,6 +138,17 @@ class Handler(BaseHTTPRequestHandler):
                 content_type = "text/plain; charset=utf-8" if path.endswith("/log") else "application/json"
                 self.respond(200, content_type, response.read())
 
+    def output(self, names, query):
+        commits = query.get("commit", [])
+        if len(commits) != 1 or not re.fullmatch(r"[0-9a-f]{40}", commits[0]):
+            self.send_error(400)
+            return
+        path = exact_output(self.circus, *names, commits[0])
+        if path is None:
+            self.send_error(404)
+        else:
+            self.json(path)
+
     def dashboard_cookie(self):
         if not self.options.user_sessions:
             return None
@@ -172,6 +186,7 @@ def main():
     parser.add_argument("--circus-url", required=True)
     parser.add_argument("--api-key-file")
     parser.add_argument("--worker-key-file", help="Admin key for the internal worker inventory only")
+    parser.add_argument("--exact-output-project", action="append", default=[], help="Allow internal exact-commit output lookup for the named project")
     parser.add_argument("--autoscaler-key-file", help="Enable the local rworker integration")
     parser.add_argument("--system", default="x86_64-linux")
     parser.add_argument("--scan-limit", default=100, type=int)
