@@ -369,8 +369,8 @@ in
               Type = "oneshot";
               StateDirectory = "circus-extras-pr-comments";
               LoadCredential = credentials ++ [ "github:${comments.tokenFile}" ];
-              ExecStart =
-                lib.escapeShellArgs [
+              ExecStart = lib.escapeShellArgs (
+                [
                   (lib.getExe' cfg.package "circus-pr-comments")
                   "--circus-url"
                   cfg.circusUrl
@@ -388,7 +388,8 @@ in
                 ++ lib.optionals (comments.dashboardUrl != null) [
                   "--dashboard-url"
                   comments.dashboardUrl
-                ];
+                ]
+              );
             };
           };
         })
