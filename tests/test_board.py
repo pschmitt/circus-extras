@@ -281,6 +281,17 @@ class BoardRouteTests(unittest.TestCase):
             self.assertEqual((run["repository"], run["effects"][0]["after"], run["effects"][0]["log"]),
                              ("o/r", ["publish.b"], True))
 
+    def test_evaluation_links_redirect_into_the_dashboard(self):
+        from http.client import HTTPConnection
+        url = self.serve(BoardCircus())
+        host, port = url.removeprefix("http://").split(":")
+        for path, target in ((f"/evaluation/{PROJECT}", f"/#eval/{PROJECT}"), (f"/evaluation/{PROJECT}/fail", f"/#eval/{PROJECT}/fail")):
+            connection = HTTPConnection(host, int(port), timeout=5)
+            connection.request("GET", path)
+            response = connection.getresponse()
+            self.assertEqual((response.status, response.getheader("Location")), (302, target))
+            connection.close()
+
     def test_pwa_assets_are_served(self):
         url = self.serve(BoardCircus())
         with urlopen(url + "/manifest.webmanifest", timeout=5) as response:

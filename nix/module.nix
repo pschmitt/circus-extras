@@ -206,6 +206,12 @@ in
         type = lib.types.str;
         description = "Public Circus URL for evaluation links in comments.";
       };
+      dashboardUrl = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "https://build.example.com";
+        description = "Circus Extras dashboard origin; when set, comments link there (with a link to the failed jobs) instead of to Circus.";
+      };
     };
 
     autoscaler = {
@@ -363,21 +369,26 @@ in
               Type = "oneshot";
               StateDirectory = "circus-extras-pr-comments";
               LoadCredential = credentials ++ [ "github:${comments.tokenFile}" ];
-              ExecStart = lib.escapeShellArgs [
-                (lib.getExe' cfg.package "circus-pr-comments")
-                "--circus-url"
-                cfg.circusUrl
-                "--api-key-file"
-                "%d/api"
-                "--github-token-file"
-                "%d/github"
-                "--author"
-                comments.author
-                "--public-url"
-                comments.publicUrl
-                "--state-file"
-                "%S/circus-extras-pr-comments/comments.json"
-              ];
+              ExecStart =
+                lib.escapeShellArgs [
+                  (lib.getExe' cfg.package "circus-pr-comments")
+                  "--circus-url"
+                  cfg.circusUrl
+                  "--api-key-file"
+                  "%d/api"
+                  "--github-token-file"
+                  "%d/github"
+                  "--author"
+                  comments.author
+                  "--public-url"
+                  comments.publicUrl
+                  "--state-file"
+                  "%S/circus-extras-pr-comments/comments.json"
+                ]
+                ++ lib.optionals (comments.dashboardUrl != null) [
+                  "--dashboard-url"
+                  comments.dashboardUrl
+                ];
             };
           };
         })

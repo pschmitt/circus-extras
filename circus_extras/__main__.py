@@ -48,6 +48,7 @@ EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za
 EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
+EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip))?")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
 SESSION_COOKIES = ("circus_user_session", "circus_session")
 STREAM_INTERVAL = 3
@@ -200,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(recent_effects(self.options.effects_directory))
             elif (match := BUILD_LINK.fullmatch(path)):
                 self.redirect("/#build/" + match[1])
+            elif (match := EVALUATION_LINK.fullmatch(path)):
+                self.redirect("/#eval/" + match[1] + (f"/{match[2]}" if match[2] else ""))
             elif (match := PROJECT_LINK.fullmatch(path)):
                 self.redirect("/#project/" + match[1])
             elif path in {"/dash", "/simple"}:

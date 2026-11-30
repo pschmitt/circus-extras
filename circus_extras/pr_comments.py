@@ -61,7 +61,7 @@ class GitHub(GitHubClient):
             self.request(repo, f"issues/comments/{int(previous['id'])}", "PATCH", {"body": body})
 
 
-def comment_body(evaluation, builds, public_url):
+def comment_body(evaluation, builds, public_url, dashboard=False):
     counts = Counter(build["status"] for build in builds)
     active = sum(counts[status] for status in ACTIVE)
     failed = sum(counts[status] for status in FAILED_BUILDS)
@@ -86,7 +86,11 @@ def comment_body(evaluation, builds, public_url):
         )
     commit = evaluation["commit_hash"][:12]
     detail = f"{public_url}/evaluation/{UUID(evaluation['id'])}"
-    return f"{MARKER}\n### Circus: {label}\n\n{progress}Commit `{commit}` · [View evaluation details]({detail})"
+    links = f"[View evaluation details]({detail})"
+    if dashboard and failed:
+        # The Circus Extras dashboard can open the evaluation filtered to its failures.
+        links += f" · [{failed} failed job{'' if failed == 1 else 's'}]({detail}/fail)"
+    return f"{MARKER}\n### Circus: {label}\n\n{progress}Commit `{commit}` · {links}"
 
 
 def github_jobsets(circus):
@@ -104,7 +108,7 @@ def github_jobsets(circus):
     return result
 
 
-def planned_comments(circus, public_url, horizon):
+def planned_comments(circus, public_url, horizon, dashboard=False):
     repositories = None
     seen = set()
     cutoff = datetime.now(timezone.utc) - horizon
@@ -125,10 +129,10 @@ def planned_comments(circus, public_url, horizon):
         seen.add(key)
         builds = list(circus.items("/builds", evaluation_id=evaluation["id"]))
         active = evaluation["status"] in ACTIVE or any(build["status"] in ACTIVE for build in builds)
-        yield repo, number, commit, comment_body(evaluation, builds, public_url), active
+        yield repo, number, commit, comment_body(evaluation, builds, public_url, dashboard), active
 
 
-def sync(circus, github, author, public_url, state_file, horizon):
+def sync(circus, github, author, public_url, state_file, horizon, dashboard=False):
     initializing = False
     try:
         old = json.loads(state_file.read_text())
@@ -137,7 +141,7 @@ def sync(circus, github, author, public_url, state_file, horizon):
         initializing = True
     current = {}
     failed = False
-    for repo, number, commit, body, active in planned_comments(circus, public_url, horizon):
+    for repo, number, commit, body, active in planned_comments(circus, public_url, horizon, dashboard):
         key = f"{repo}#{number}"
         current[key] = body
         if old.get(key) == body or (initializing and not active):
@@ -159,23 +163,28 @@ def sync(circus, github, author, public_url, state_file, horizon):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--circus-url", required=True)
-    parser.add_argument("--public-url", required=True)
+    parser.add_argument("--public-url", required=True, help="Circus origin, used for links without --dashboard-url")
+    parser.add_argument("--dashboard-url", help="Circus Extras dashboard origin for the comment links")
     parser.add_argument("--api-key-file", type=Path, required=True)
     parser.add_argument("--github-token-file", type=Path, required=True)
     parser.add_argument("--author", required=True)
     parser.add_argument("--state-file", type=Path, required=True)
     parser.add_argument("--history-hours", type=int, default=72)
     args = parser.parse_args()
-    url = urlsplit(args.public_url)
-    if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
-        parser.error("--public-url requires an HTTPS origin")
+    for option, value in (("--public-url", args.public_url), ("--dashboard-url", args.dashboard_url)):
+        if value is None:
+            continue
+        url = urlsplit(value)
+        if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
+            parser.error(f"{option} requires an HTTPS origin")
     return sync(
         Circus(args.circus_url, args.api_key_file),
         GitHub(args.github_token_file),
         args.author,
-        args.public_url.rstrip("/"),
+        (args.dashboard_url or args.public_url).rstrip("/"),
         args.state_file,
         timedelta(hours=args.history_hours),
+        dashboard=args.dashboard_url is not None,
     )
 
 

@@ -43,3 +43,12 @@ class PRCommentTests(unittest.TestCase):
         )
         self.assertIn("Builds are still running", body)
         self.assertIn("1/2 jobs complete", body)
+        self.assertIn(f"https://ci.example.com/evaluation/{UUID(int=1)})", body)
+        self.assertNotIn("failed job", body)
+
+    def test_dashboard_comments_link_straight_to_the_failures(self):
+        evaluation = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
+        builds = [{"status": "failed"}, {"status": "dependency_failed"}, {"status": "succeeded"}]
+        body = comment_body(evaluation, builds, "https://build.example.com", dashboard=True)
+        self.assertIn(f"[View evaluation details](https://build.example.com/evaluation/{UUID(int=1)})", body)
+        self.assertIn(f"[2 failed jobs](https://build.example.com/evaluation/{UUID(int=1)}/fail)", body)
