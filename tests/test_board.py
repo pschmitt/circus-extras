@@ -36,9 +36,14 @@ class BoardCircus:
         self.calls = []
         self.evaluations = []
         self.builds = {}
+        self.sessions = None  # None: the viewer is no admin
 
     def get(self, path, cookie=None, **params):
         self.calls.append((path, params))
+        if path == "/admin/builders/sessions":
+            if self.sessions is None:
+                raise HTTPError(path, 403, "Forbidden", {}, BytesIO())
+            return self.sessions
         if path == "/operator/overview":
             return {
                 "total_builds": 100, "completed_builds": 70, "failed_builds": 5,
@@ -188,6 +193,28 @@ class BoardTests(unittest.TestCase):
         failed = board.jobs("fail")
         self.assertEqual(sorted(entry["job"]["id"] for entry in failed["jobs"]), ["a2", "b2"])
         self.assertEqual(failed["total"], 2)
+
+
+    def test_admins_see_every_worker_with_its_running_builds(self):
+        circus = BoardCircus()
+        circus.evaluations = [evaluation("a")]
+        running = dict(build("a1", "running", "2026-11-30T10:00:00Z"), agent_machine_id="m1")
+        circus.builds = {"a": [running]}
+        board = Board(circus)
+        data = board.snapshot()
+        self.assertEqual((data["workers_complete"], data["workers"][0]["running"]), (False, []))
+        circus.sessions = [
+            {"machine_id": "m1", "name": "arm-1", "systems": ["aarch64-linux"], "connected": True,
+             "current_jobs": 0, "max_jobs": 2, "cpu_count": 8, "load1": 1.5},
+            {"machine_id": "m2", "name": "x86-1", "systems": ["x86_64-linux"], "connected": False,
+             "current_jobs": 0, "max_jobs": 4},
+        ]
+        data = board.snapshot()
+        arm, x86 = data["workers"]
+        self.assertTrue(data["workers_complete"])
+        self.assertEqual((arm["status"], arm["jobs"], arm["running"][0]["job"]["id"]), ("busy", 1, "a1"))
+        self.assertEqual(arm["running"][0]["evaluation"]["project"], "demo")
+        self.assertEqual((x86["status"], x86["running"]), ("offline", []))
 
 
 class SignedOutCircus:

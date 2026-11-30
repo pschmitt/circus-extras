@@ -595,7 +595,25 @@ function renderDetail() {
   $("#evals").replaceChildren(back, card, tabs, list);
 }
 
+function bytes(value) {
+  if (value == null) return null;
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let size = value, unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+  return `${size.toFixed(size >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+function openBuild(entry) {
+  // Jump to the build's evaluation with its log tailing.
+  view.selected = entry.job.id;
+  view.follow = false;
+  view.keepSelection = true;
+  logSection.dataset.open = "true";
+  location.hash = `#eval/${entry.evaluation.id}`;
+}
+
 function workerTile(worker) {
+  const item = el("div", "worker-item");
   const row = el("div", "worker");
   const status = el("span", "worker-status", worker.jobs ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status.toLowerCase());
   status.dataset.busy = String(worker.jobs > 0);
@@ -603,66 +621,49 @@ function workerTile(worker) {
   for (let slot = 0; slot < Math.min(Math.max(worker.max_jobs, worker.jobs), 16); slot++) {
     pips.append(el("i", slot < worker.jobs ? (slot < worker.max_jobs ? "on" : "on over") : null));
   }
-  row.append(el("span", "worker-name", worker.name), el("span", "worker-system", worker.system), pips, status);
-  return row;
-}
-
-const JOB_TABS = [["fail", "failed", "failed"], ["run", "running", "running"], ["queued", "queued", "queued"], ["ok", "succeeded", "succeeded"]];
-
-async function loadJobs(state) {
-  const current = view.jobList;
-  if (current?.state === state && (current.loading || Date.now() - current.at < 5000)) return;
-  view.jobList = {...(current?.state === state ? current : {state, jobs: []}), loading: true, at: Date.now()};
-  try {
-    const response = await fetch(`/board/jobs/${state}`, {cache: "no-store"});
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    if (view.jobsFilter !== state) return;
-    view.jobList = {...data, at: Date.now(), loading: false};
-  } catch {
-    view.jobList = {state, jobs: [], error: true, at: Date.now(), loading: false};
+  const name = el("span", "worker-id");
+  name.append(el("span", "worker-name", worker.name));
+  const facts = [];
+  if (worker.load != null) facts.push(`load ${worker.load.toFixed(2)}${worker.cpus ? ` / ${worker.cpus} cpu` : ""}`);
+  if (worker.mem_total) facts.push(`mem ${bytes(worker.mem_used)} / ${bytes(worker.mem_total)}`);
+  if (worker.status === "offline" && worker.last_seen) facts.push(`seen ${ago(worker.last_seen)}`);
+  if (facts.length) name.append(el("span", "worker-facts", facts.join(" · ")));
+  row.append(name, el("span", "worker-system", worker.system), pips, status);
+  item.append(row);
+  if (worker.running?.length) {
+    const list = el("div", "worker-builds");
+    for (const entry of worker.running) {
+      const line = el("div", "worker-build");
+      const jobLink = link(`#eval/${entry.evaluation.id}`, "worker-job", entry.job.name);
+      jobLink.dataset.build = entry.job.id;
+      jobLink.addEventListener("click", event => {
+        event.preventDefault();
+        openBuild(entry);
+      });
+      const where = el("span", "worker-build-meta");
+      if (entry.evaluation.commit) where.append(commitLink(entry.evaluation.commit, entry.evaluation.repo_url), " ");
+      where.append(link(`#eval/${entry.evaluation.id}`, "plain", entry.evaluation.project || "evaluation"));
+      if (entry.evaluation.jobset) where.append(` · ${entry.evaluation.jobset}`);
+      const elapsed = el("span", "job-duration");
+      if (entry.job.started) ticker(elapsed, entry.job.started);
+      line.append(el("span", "worker-build-dot"), jobLink, where, elapsed);
+      list.append(line);
+    }
+    item.append(list);
   }
-  render();
-}
-
-function renderJobs() {
-  const filter = JOB_TABS.some(([key]) => key === view.jobsFilter) ? view.jobsFilter : "run";
-  const totals = view.data.totals;
-  const counts = {fail: totals.failed, run: totals.running, queued: totals.queued, ok: totals.succeeded};
-  const label = JOB_TABS.find(([key]) => key === filter)[1];
-  loadJobs(filter);
-  const listing = view.jobList?.state === filter ? view.jobList : null;
-  $("#evals-title").replaceChildren("Jobs ", el("span", "muted", `· ${label} · across Circus`));
-  const tabs = el("nav", "filters");
-  tabs.setAttribute("aria-label", "Jobs by state");
-  for (const [key, name] of JOB_TABS) {
-    const tab = link(`#jobs/${key}`, "filter", `${name} `, el("b", null, fmt(counts[key])));
-    tab.dataset.state = key;
-    if (key === filter) tab.setAttribute("aria-current", "true");
-    tabs.append(tab);
-  }
-  const target = currentTarget();
-  const list = el("div", "job-list");
-  const rows = listing?.jobs || [];
-  for (const {job, evaluation} of rows) list.append(jobRow(job, evaluation, true, target, true));
-  if (!listing || (listing.loading && !rows.length)) list.append(el("p", "empty", "Loading…"));
-  else if (listing.error) list.append(el("p", "empty", "The job list is unavailable right now."));
-  else if (!rows.length) list.append(el("p", "empty", `No ${label} jobs.`));
-  const parts = [link("#", "back", "← all evaluations"), tabs];
-  if (listing && listing.total > listing.shown) {
-    parts.push(el("p", "list-note", `Showing the newest ${fmt(listing.shown)} of ${fmt(listing.total)} ${label} jobs.`));
-  }
-  parts.push(list);
-  $("#evals").replaceChildren(...parts);
+  return item;
 }
 
 function renderWorkers(workers) {
   const busy = workers.reduce((sum, worker) => sum + worker.jobs, 0);
   const offline = worker => /offline|disconnected/i.test(worker.status) && !worker.jobs;
-  const online = workers.filter(worker => !offline(worker)).sort((a, b) => b.jobs - a.jobs || a.name.localeCompare(b.name));
-  const away = workers.filter(offline).sort((a, b) => a.name.localeCompare(b.name));
+  // Sorted by name only, so rows never jump around as jobs come and go.
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base", numeric: true});
+  const online = workers.filter(worker => !offline(worker)).sort(byName);
+  const away = workers.filter(offline).sort(byName);
   const slots = online.reduce((sum, worker) => sum + worker.max_jobs, 0);
-  $("#workers-sum").textContent = `${online.length} online · ${busy}/${slots} slots busy`;
+  $("#workers-sum").textContent = `${online.length} online · ${busy}/${slots} slots busy`
+    + (view.data.workers_complete === false ? " · Circus lists only some workers to non-admins" : "");
   $("#worker-list").replaceChildren(...(online.length ? online.map(workerTile) : [el("p", "empty", "No workers online.")]));
   const details = $("#workers-offline");
   details.hidden = !away.length;
@@ -804,6 +805,9 @@ function indexJobs() {
   if (view.detail?.id === view.evalId) evaluations.push(...view.detail.evaluations);
   for (const evaluation of evaluations) {
     for (const job of evaluation.jobs) if (!view.jobs.has(job.id)) view.jobs.set(job.id, {job, evaluation});
+  }
+  for (const worker of view.data?.workers || []) {
+    for (const entry of worker.running || []) if (!view.jobs.has(entry.job.id)) view.jobs.set(entry.job.id, entry);
   }
   if (view.jobsFilter && view.jobList?.state === view.jobsFilter) {
     for (const entry of view.jobList.jobs || []) if (!view.jobs.has(entry.job.id)) view.jobs.set(entry.job.id, entry);
@@ -1341,10 +1345,11 @@ addEventListener("hashchange", () => {
   readHash();
   if (currentPage() !== document.body.dataset.page) scrollTo({top: 0});
   if (view.jobsFilter) scrollTo({top: 0, behavior: "smooth"});
-  if (!location.hash.startsWith("#build/")) {
+  if (!location.hash.startsWith("#build/") && !view.keepSelection) {
     view.follow = true;
     view.selected = null;
   }
+  view.keepSelection = false;
   hideTip();
   render();
   if (view.evalId) scrollTo({top: 0, behavior: "smooth"});

@@ -4,6 +4,7 @@ from datetime import datetime
 import re
 from threading import Lock
 from time import monotonic
+from urllib.error import HTTPError
 
 EVALUATIONS = 8
 HISTORY = 10
@@ -299,6 +300,54 @@ class Board:
             entries.append({"job": job(row), "evaluation": owner})
         return {"state": wanted, "total": total, "shown": len(entries), "jobs": entries}
 
+    def workers(self, overview, cookie):
+        """Every worker with the builds running on it.
+
+        The overview lists only a few workers and no machine ids; admins (the
+        viewer's Circus session, or an admin key) get the full session list.
+        """
+        try:
+            sessions = self.circus.get("/admin/builders/sessions", cookie=cookie)
+        except HTTPError as error:
+            error.close()
+            if error.code not in {401, 403, 404}:
+                raise
+            return False, [
+                {"name": row["name"], "system": row["system"], "status": row["status_text"],
+                 "jobs": row["current_jobs"], "max_jobs": row["max_jobs"], "running": []}
+                for row in overview["workers"]
+            ]
+        assigned = {}
+        for row in self.page("/builds", cookie, 400, status="running"):
+            if not row.get("agent_machine_id"):
+                continue
+            try:
+                owner = self.owner(row["evaluation_id"], cookie)
+            except (HTTPError, KeyError, ValueError):
+                owner = {"id": row.get("evaluation_id"), "commit": "", "project": "", "jobset": ""}
+            assigned.setdefault(row["agent_machine_id"], []).append({"job": job(row), "evaluation": owner})
+        workers = []
+        for session in sessions:
+            running = assigned.get(session["machine_id"], [])
+            jobs = max(session.get("current_jobs") or 0, len(running))
+            workers.append({
+                "name": session["name"],
+                "machine_id": session["machine_id"],
+                "system": ", ".join(session.get("systems") or []) or "unknown",
+                "status": "offline" if not session.get("connected") else "busy" if jobs else "idle",
+                "jobs": jobs,
+                "max_jobs": session.get("max_jobs") or 0,
+                "cpus": session.get("cpu_count"),
+                "load": session.get("load1"),
+                "mem_used": session.get("mem_used"),
+                "mem_total": session.get("mem_total"),
+                "last_seen": timestamp(session.get("last_seen")),
+                "succeeded": session.get("builds_succeeded"),
+                "failed": session.get("builds_failed"),
+                "running": sorted(running, key=lambda entry: entry["job"]["started"] or 0),
+            })
+        return True, workers
+
     def log_source(self, build_id, cookie=None):
         """A build whose log covers build_id: itself, or the build that produced its cached output.
 
@@ -337,6 +386,7 @@ class Board:
         projects = [{"id": row["id"], "name": row["name"]} for row in overview["projects"]]
         jobsets = self.jobset_map(projects, cookie)
         evaluations = self.circus.get("/evaluations", cookie=cookie, limit=EVALUATIONS)["items"]
+        complete, workers = self.workers(overview, cookie)
         total = overview["total_builds"]
         finished = total - overview["running_builds"] - overview["pending_builds"]
         return {
@@ -350,16 +400,8 @@ class Board:
                 "workers_online": overview["worker_online"],
                 "workers_total": overview["worker_total"],
             },
-            "workers": [
-                {
-                    "name": row["name"],
-                    "system": row["system"],
-                    "status": row["status_text"],
-                    "jobs": row["current_jobs"],
-                    "max_jobs": row["max_jobs"],
-                }
-                for row in overview["workers"]
-            ],
+            "workers": workers,
+            "workers_complete": complete,
             "evaluations": [self.evaluation(row, jobsets, cookie) for row in evaluations],
             "repos": self.repo_history(projects, jobsets, cookie),
             "refreshed_at": overview.get("refreshed_at"),
