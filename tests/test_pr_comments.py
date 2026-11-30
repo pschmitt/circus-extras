@@ -46,9 +46,27 @@ class PRCommentTests(unittest.TestCase):
         self.assertIn(f"https://ci.example.com/evaluation/{UUID(int=1)})", body)
         self.assertNotIn("failed job", body)
 
+    def test_comment_uses_callouts_progress_and_lists_failures(self):
+        evaluation = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "b" * 40}
+        builds = [
+            {"id": str(UUID(int=10)), "job_name": "checks.fmt", "system": "x86_64-linux", "status": "failed",
+             "started_at": "2026-11-30T10:00:00Z", "completed_at": "2026-11-30T10:00:30Z"},
+            {"id": str(UUID(int=11)), "job_name": "packages.app", "system": "aarch64-linux", "status": "succeeded",
+             "started_at": "2026-11-30T10:00:00Z", "completed_at": "2026-11-30T10:04:12.123456789Z"},
+        ]
+        body = comment_body(evaluation, builds, "https://build.example.com", dashboard=True)
+        self.assertIn("> [!CAUTION]", body)
+        self.assertIn("❌ **Some builds failed** · 2/2 jobs complete · ⏱️ longest job 4m 12s", body)
+        self.assertIn("🟩" * 10 + "🟥" * 10, body)
+        self.assertIn(f"- [`checks.fmt`](https://build.example.com/build/{UUID(int=10)}) · `x86_64-linux`", body)
+        self.assertIn("<details><summary>📋 All 2 jobs</summary>", body)
+        passed = comment_body(evaluation, builds[1:], "https://build.example.com")
+        self.assertIn("> [!TIP]", passed)
+        self.assertNotIn("Failed job", passed)
+
     def test_dashboard_comments_link_straight_to_the_failures(self):
         evaluation = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
         builds = [{"status": "failed"}, {"status": "dependency_failed"}, {"status": "succeeded"}]
         body = comment_body(evaluation, builds, "https://build.example.com", dashboard=True)
-        self.assertIn(f"[View evaluation details](https://build.example.com/evaluation/{UUID(int=1)})", body)
+        self.assertIn(f"[**View evaluation details**](https://build.example.com/evaluation/{UUID(int=1)})", body)
         self.assertIn(f"[2 failed jobs](https://build.example.com/evaluation/{UUID(int=1)}/fail)", body)

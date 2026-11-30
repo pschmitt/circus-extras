@@ -61,12 +61,58 @@ class GitHub(GitHubClient):
             self.request(repo, f"issues/comments/{int(previous['id'])}", "PATCH", {"body": body})
 
 
+STATUS_ICON = {"succeeded": "✅", "running": "🏃", "pending": "⏳", "cancelled": "⚪", "aborted": "⚪"}
+BAR_CELLS = 20
+FAILED_SHOWN = 10
+JOBS_SHOWN = 100
+
+
+def seconds(build):
+    start, end = build.get("started_at"), build.get("completed_at")
+    if not start or not end:
+        return None
+    parse = lambda value: datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", value.replace("Z", "+00:00")))
+    return max(0, (parse(end) - parse(start)).total_seconds())
+
+
+def human(value):
+    if value is None:
+        return "—"
+    value = round(value)
+    if value < 60:
+        return f"{value}s"
+    minutes = value // 60
+    if minutes < 60:
+        return f"{minutes}m {value % 60:02d}s"
+    return f"{minutes // 60}h {minutes % 60:02d}m"
+
+
+def progress_bar(succeeded, failed, running, queued):
+    """Coloured squares, at least one per non-empty state, BAR_CELLS wide."""
+    total = succeeded + failed + running + queued
+    if not total:
+        return ""
+    parts = [["🟩", succeeded], ["🟥", failed], ["🟦", running], ["⬜", queued]]
+    cells = [max(1, round(BAR_CELLS * count / total)) if count else 0 for _, count in parts]
+    while sum(cells) > BAR_CELLS:
+        cells[cells.index(max(cells))] -= 1
+    while sum(cells) < BAR_CELLS:
+        cells[cells.index(max(cells))] += 1
+    return "".join(square * cell for (square, _), cell in zip(parts, cells))
+
+
+def cell(text):
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
 def comment_body(evaluation, builds, public_url, dashboard=False):
     counts = Counter(build["status"] for build in builds)
     active = sum(counts[status] for status in ACTIVE)
-    failed = sum(counts[status] for status in FAILED_BUILDS)
+    failed_builds = [build for build in builds if build["status"] in FAILED_BUILDS]
+    failed = len(failed_builds)
     total = counts.total()
-    label = EVALUATION_LABELS.get(evaluation["status"])
+    status = evaluation["status"]
+    label = EVALUATION_LABELS.get(status)
     if label is None:
         if active:
             label = "Builds are still running"
@@ -76,21 +122,75 @@ def comment_body(evaluation, builds, public_url, dashboard=False):
             label = "All builds passed"
         else:
             label = "Evaluation finished"
-    progress = ""
-    if total:
-        headline = (f"{total} jobs discovered" if evaluation["status"] == "running"
-                    else f"{total - active}/{total} jobs complete")
-        progress = (
-            f"**{headline}** · {counts['succeeded']} succeeded · {failed} failed"
-            f" · {counts['running']} running · {counts['pending']} queued\n\n"
-        )
+
+    # GitHub callouts: green when all is well, red for failures, amber when the
+    # evaluation itself broke, blue while there is still work to do.
+    if status in {"failed", "timed_out", "cancelled"}:
+        kind, icon = "WARNING", "⚠️"
+    elif failed:
+        kind, icon = "CAUTION", "❌"
+    elif status in ACTIVE or active:
+        kind, icon = "NOTE", "🔎" if status in ACTIVE else "⏳"
+    elif total and counts["succeeded"] == total:
+        kind, icon = "TIP", "✅"
+    else:
+        kind, icon = "NOTE", "ℹ️"
+
     commit = evaluation["commit_hash"][:12]
     detail = f"{public_url}/evaluation/{UUID(evaluation['id'])}"
-    links = f"[View evaluation details]({detail})"
+    durations = [value for value in map(seconds, builds) if value is not None]
+    facts = []
+    if total:
+        facts.append(f"{total} jobs discovered" if status == "running" else f"{total - active}/{total} jobs complete")
+    if not active and durations:
+        facts.append(f"⏱️ longest job {human(max(durations))}")
+    lines = [MARKER, f"### 🎪 Circus · `{commit}`", "", f"> [!{kind}]", f"> {icon} **{label}**" + (f" · {' · '.join(facts)}" if facts else "")]
+    if status == "failed" and evaluation.get("error_message"):
+        lines.append(f"> <sub>{cell(evaluation['error_message'])[:300]}</sub>")
+    lines.append("")
+
+    if total:
+        lines += [
+            progress_bar(counts["succeeded"], failed, counts["running"], counts["pending"]),
+            "",
+            "| ✅ Succeeded | ❌ Failed | 🏃 Running | ⏳ Queued |",
+            "|:-:|:-:|:-:|:-:|",
+            f"| **{counts['succeeded']}** | **{failed}** | **{counts['running']}** | **{counts['pending']}** |",
+            "",
+        ]
+
+    if failed_builds:
+        lines.append(f"#### ❌ Failed job{'' if failed == 1 else 's'}")
+        lines.append("")
+        for build in sorted(failed_builds, key=lambda row: row.get("job_name") or "")[:FAILED_SHOWN]:
+            reason = "" if build["status"] == "failed" else f" · _{build['status'].replace('_', ' ')}_"
+            name = f"`{cell(build.get('job_name') or 'job')}`"
+            if build.get("id"):
+                name = f"[{name}]({public_url}/build/{UUID(build['id'])})"
+            lines.append(f"- {name} · `{build.get('system') or '?'}`{reason}")
+        if failed > FAILED_SHOWN:
+            more = f"{detail}/fail" if dashboard else detail
+            lines.append(f"- … and [{failed - FAILED_SHOWN} more]({more})")
+        lines.append("")
+
+    if total:
+        lines += [f"<details><summary>📋 All {total} jobs</summary>", "", "| | Job | System | Duration |", "|:-:|---|---|--:|"]
+        order = {status: index for index, status in enumerate(["failed", "running", "pending"])}
+        ranked = sorted(builds, key=lambda row: (0 if row["status"] in FAILED_BUILDS else order.get(row["status"], 3), row.get("job_name") or ""))
+        for build in ranked[:JOBS_SHOWN]:
+            icon_ = "❌" if build["status"] in FAILED_BUILDS else STATUS_ICON.get(build["status"], "•")
+            lines.append(f"| {icon_} | `{cell(build.get('job_name') or 'job')}` | `{build.get('system') or '?'}` | {human(seconds(build))} |")
+        if total > JOBS_SHOWN:
+            lines.append(f"| | … {total - JOBS_SHOWN} more on the [evaluation page]({detail}) | | |")
+        lines += ["", "</details>", ""]
+
+    links = [f"🔗 [**View evaluation details**]({detail})"]
     if dashboard and failed:
         # The Circus Extras dashboard can open the evaluation filtered to its failures.
-        links += f" · [{failed} failed job{'' if failed == 1 else 's'}]({detail}/fail)"
-    return f"{MARKER}\n### Circus: {label}\n\n{progress}Commit `{commit}` · {links}"
+        links.append(f"[{failed} failed job{'' if failed == 1 else 's'}]({detail}/fail)")
+    links.append(f"commit `{commit}`")
+    lines.append(" · ".join(links))
+    return "\n".join(lines)
 
 
 def github_jobsets(circus):
