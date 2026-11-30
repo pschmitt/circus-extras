@@ -40,7 +40,10 @@
 
   <main class="wrap">
     <p id="notice" role="status"></p>
-    <section id="totals" class="totals" aria-label="Circus totals"></section>
+    <section id="totals" class="totals" aria-label="Circus totals">
+      <div class="stat skeleton"></div><div class="stat skeleton"></div><div class="stat skeleton"></div>
+      <div class="stat skeleton"></div><div class="stat skeleton"></div><div class="stat skeleton"></div>
+    </section>
     <nav id="chips" class="chips" aria-label="Filter by repository"></nav>
 
     <div class="layout">
@@ -54,7 +57,10 @@
             <span><i class="cell s-queued"></i>queued</span>
           </span>
         </div>
-        <div id="evals" class="eval-list"></div>
+        <div id="evals" class="eval-list">
+          <div class="loading"><span class="spinner"></span><span>Connecting to Circus…</span></div>
+          <div class="eval skeleton"></div><div class="eval skeleton"></div><div class="eval skeleton"></div>
+        </div>
       </section>
 
       <aside class="side">
@@ -64,7 +70,7 @@
             <button id="log-toggle" class="log-title" type="button" aria-expanded="true" aria-controls="log-body">
               <span id="log-dot" class="dot" aria-hidden="true"></span>
               <span class="log-names">
-                <span id="log-job" class="mono">no build selected</span>
+                <span id="log-job" class="mono">waiting for Circus…</span>
                 <span id="log-meta" class="muted small"></span>
               </span>
               <svg class="chev" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>

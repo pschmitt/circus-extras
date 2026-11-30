@@ -396,7 +396,15 @@ class Board:
             "completed": timestamp(match.get("completed_at")),
         }
 
-    def snapshot(self, cookie=None):
+    def cached_history(self, projects):
+        """Repository history from the cache, however old, or None."""
+        key = frozenset(project["id"] for project in projects)
+        with self.lock:
+            cached = self.history.get(key)
+        return cached[1] if cached else None
+
+    def snapshot(self, cookie=None, history=True):
+        """The board; history=False skips (re)computing repository history for a quick first frame."""
         overview = self.circus.get("/operator/overview", cookie=cookie)
         projects = [{"id": row["id"], "name": row["name"]} for row in overview["projects"]]
         jobsets = self.jobset_map(projects, cookie)
@@ -418,6 +426,6 @@ class Board:
             "workers": workers,
             "workers_complete": complete,
             "evaluations": [self.evaluation(row, jobsets, cookie) for row in evaluations],
-            "repos": self.repo_history(projects, jobsets, cookie),
+            "repos": self.repo_history(projects, jobsets, cookie) if history else self.cached_history(projects),
             "refreshed_at": overview.get("refreshed_at"),
         }

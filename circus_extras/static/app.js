@@ -322,6 +322,12 @@ function renderTotals(totals) {
 }
 
 function renderRepos(repos) {
+  if (!repos) {
+    // The first frame comes without history; it follows a few seconds later.
+    $("#chips").replaceChildren();
+    $("#repo-list").replaceChildren(loadingNote("Loading repository history…"));
+    return;
+  }
   const chips = [{id: null, name: "All"}, ...repos].map(repo => {
     const chip = el("button", "chip", repo.name);
     chip.type = "button";
@@ -640,7 +646,7 @@ addEventListener("scroll", () => { if (!scopeMenu.hidden) placeScope(); }, {pass
 
 function renderBoard() {
   const groups = boardGroups().filter(group => !view.repo || group.project_id === view.repo);
-  const repo = view.data.repos.find(row => row.id === view.repo);
+  const repo = (view.data.repos || []).find(row => row.id === view.repo);
   $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories"));
   const target = currentTarget();
   const effects = view.data.effects || {};
@@ -950,6 +956,26 @@ function indexJobs() {
   if (view.jobsFilter && view.jobList?.state === view.jobsFilter) {
     for (const entry of view.jobList.jobs || []) if (!view.jobs.has(entry.job.id)) view.jobs.set(entry.job.id, entry);
   }
+}
+
+function loadingNote(text) {
+  const note = el("div", "loading");
+  note.append(el("span", "spinner"), el("span", null, text));
+  return note;
+}
+
+function renderLoading() {
+  const page = currentPage();
+  document.body.dataset.page = page;
+  markNav();
+  const what = view.evalId ? `evaluation ${view.evalId.slice(0, 8)}…`
+    : view.jobsFilter ? "jobs" : view.repo ? "this repository's evaluations" : "the latest evaluations";
+  if (page === "evals") {
+    $("#evals").replaceChildren(loadingNote(`Loading ${what} from Circus…`), ...[0, 1, 2].map(() => el("div", "eval skeleton")));
+  }
+  $("#worker-list").replaceChildren(loadingNote("Loading workers…"));
+  $("#effect-list").replaceChildren(loadingNote("Loading publishing runs…"));
+  $("#repo-list").replaceChildren(loadingNote("Loading repositories…"));
 }
 
 function render() {
@@ -1567,7 +1593,7 @@ function paletteEntries(query) {
       `eval evaluation ${group.project} ${subject} ${group.commit} ${where || ""} ${group.evaluations.map(row => row.jobset).join(" ")}`,
       go(`#eval/${group.id}`), `${group.counts.ok}/${group.total}`);
   }
-  for (const repo of data.repos) {
+  for (const repo of data.repos || []) {
     const last = repo.runs.at(-1);
     add("Repositories", `s-${last?.result || "queued"}`, labelOf(el("span", "mono", repo.name), el("small", null, repo.pass_rate == null ? "" : ` · ${repo.pass_rate}% pass`)),
       `repo repository project ${repo.name}`, go(`#repo/${repo.id}`), "evaluations");
@@ -1768,7 +1794,8 @@ sortSelect.addEventListener("change", () => {
 });
 
 readHash();
-markNav();
+renderLoading();
+if (view.evalId) loadDetail(view.evalId);
 connect();
 
 if ("serviceWorker" in navigator) {

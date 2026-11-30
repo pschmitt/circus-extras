@@ -304,6 +304,21 @@ class BoardRouteTests(unittest.TestCase):
         with urlopen(url + "/sw.js", timeout=5) as response:
             self.assertIn("javascript", response.headers["Content-Type"])
 
+    def test_stream_sends_a_quick_first_frame_then_history(self):
+        circus = BoardCircus()
+        circus.evaluations = [evaluation("a")]
+        circus.builds = {"a": [build("a1", "succeeded", "2026-11-30T10:00:10Z", "2026-11-30T10:02:10Z")]}
+        frames = []
+        with urlopen(self.serve(circus) + "/board/stream", timeout=5) as response:
+            for line in response:
+                if line.startswith(b"data: "):
+                    frames.append(json.loads(line[6:]))
+                if len(frames) == 2:
+                    break
+        self.assertIsNone(frames[0]["repos"])
+        self.assertEqual(frames[0]["evaluations"][0]["id"], "a")
+        self.assertEqual(frames[1]["repos"][0]["name"], "demo")
+
     def test_stream_reports_sign_out_and_closes(self):
         with urlopen(self.serve(SignedOutCircus()) + "/board/stream", timeout=5) as response:
             self.assertEqual(response.headers["Content-Type"], "text/event-stream")

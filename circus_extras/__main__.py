@@ -216,8 +216,8 @@ class Handler(BaseHTTPRequestHandler):
         except (URLError, OSError, ValueError, KeyError):
             self.send_error(502, "Circus data is unavailable")
 
-    def board_data(self):
-        data = self.board.snapshot(self.dashboard_cookie())
+    def board_data(self, history=True):
+        data = self.board.snapshot(self.dashboard_cookie(), history=history)
         runs = recent_effects(self.options.effects_directory)
         data["effects"] = {snapshot["commit"]: snapshot["effects"] for snapshot in runs}
         data["effect_runs"] = runs
@@ -231,9 +231,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         last = None
+        first = True
         while True:
             try:
-                message = "data: " + json.dumps(self.board_data(), separators=(",", ":")) + "\n\n"
+                # The first frame skips the slow repository history so the page fills at once;
+                # the full board follows straight after.
+                message = "data: " + json.dumps(self.board_data(history=not first), separators=(",", ":")) + "\n\n"
             except HTTPError as error:
                 status = error.code
                 error.close()
@@ -246,6 +249,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self.write_event(": keep-alive\n\n" if message == last else message):
                 return
             last = message
+            if first:
+                first = False
+                continue
             sleep(STREAM_INTERVAL)
 
     def write_event(self, message):
