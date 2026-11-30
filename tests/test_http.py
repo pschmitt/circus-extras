@@ -29,6 +29,7 @@ class ServerTests(unittest.TestCase):
             ready_target=9,
             qemu_overflow=False,
             user_sessions=False,
+            adapter_only=False,
         )
         self.options = options
         handler = partial(Handler, circus=circus, worker_client=circus, options=options)
@@ -56,6 +57,13 @@ class ServerTests(unittest.TestCase):
     def test_dashboard_does_not_proxy_admin_paths(self):
         with self.assertRaises(HTTPError) as result:
             urlopen(self.url + "/admin/builders/sessions", timeout=2)
+        self.addCleanup(result.exception.close)
+        self.assertEqual(result.exception.code, 404)
+
+    def test_private_adapter_does_not_serve_the_dashboard(self):
+        self.options.adapter_only = True
+        with self.assertRaises(HTTPError) as result:
+            urlopen(self.url, timeout=2)
         self.addCleanup(result.exception.close)
         self.assertEqual(result.exception.code, 404)
 

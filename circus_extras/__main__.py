@@ -86,7 +86,11 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path
         try:
-            if path in ASSETS:
+            if path in {"/api/v1/operator/queue", "/api/v1/operator/workers"}:
+                self.autoscaler(path, parse_qs(url.query, keep_blank_values=True))
+            elif self.options.adapter_only:
+                self.send_error(404)
+            elif path in ASSETS:
                 file, content_type = ASSETS[path]
                 body = (Path(__file__).parent / "static" / file).read_bytes()
                 self.respond(200, content_type, body)
@@ -104,8 +108,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.redirect("/#project/" + match[1])
             elif path in {"/dash", "/simple"}:
                 self.redirect("/")
-            elif path in {"/api/v1/operator/queue", "/api/v1/operator/workers"}:
-                self.autoscaler(path, parse_qs(url.query, keep_blank_values=True))
             else:
                 self.send_error(404)
         except HTTPError as error:
@@ -150,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.endswith("/workers"):
             self.json(assigned_workers(self.circus, self.worker_client))
-        elif self.options.qemu_overflow:
+        elif self.options.qemu_overflow and "features" not in query:
             self.json(self.circus.get("/operator/queue"))
         else:
             features = [feature for feature in query.get("features", [""])[0].split(",") if feature]
@@ -177,10 +179,13 @@ def main():
     parser.add_argument("--qemu-overflow", action="store_true", help="Use the scheduler's QEMU overflow report")
     parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
     parser.add_argument("--user-sessions", action="store_true", help="Use Circus browser sessions for the dashboard")
+    parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()
     if options.autoscaler_key_file and not options.worker_key_file:
         parser.error("--autoscaler-key-file requires --worker-key-file")
+    if options.adapter_only and not options.autoscaler_key_file:
+        parser.error("--adapter-only requires --autoscaler-key-file")
     if options.scan_limit < 1 or options.ready_target < 1:
         parser.error("scan limits must be positive")
     circus = Circus(options.circus_url, options.api_key_file)

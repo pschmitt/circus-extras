@@ -6,15 +6,40 @@
 }:
 let
   cfg = config.services.circus-extras;
-  keyOptions = {
-    apiKeyFile = "Read-only Circus API key.";
-    workerKeyFile = "Circus admin key used only to read the full internal worker inventory.";
-    autoscalerKeyFile = "Bearer key accepted by the local rworker adapter.";
+  adapter = cfg.autoscaler;
+  common = {
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
   };
+  serviceConfig = {
+    DynamicUser = true;
+    NoNewPrivileges = true;
+    ProtectHome = true;
+    ProtectSystem = "strict";
+    Restart = "on-failure";
+  };
+  credentials = lib.optional (cfg.apiKeyFile != null) "api:${cfg.apiKeyFile}";
+  command =
+    port: args:
+    lib.escapeShellArgs (
+      [
+        (lib.getExe cfg.package)
+        "--circus-url"
+        cfg.circusUrl
+        "--port"
+        (toString port)
+      ]
+      ++ lib.optionals (cfg.apiKeyFile != null) [
+        "--api-key-file"
+        "%d/api"
+      ]
+      ++ args
+    );
 in
 {
   options.services.circus-extras = {
-    enable = lib.mkEnableOption "the standalone Circus dashboard and autoscaler API";
+    enable = lib.mkEnableOption "the standalone Circus dashboard";
     package = lib.mkOption {
       type = lib.types.package;
       default = pkgs.callPackage ./package.nix { };
@@ -25,10 +50,15 @@ in
       description = "Circus API origin, without /api/v1.";
       example = "https://circus.example.com";
     };
+    apiKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Read-only Circus API key.";
+    };
     port = lib.mkOption {
       type = lib.types.port;
       default = 8900;
-      description = "Port on loopback.";
+      description = "Dashboard port on loopback.";
     };
     effectsDirectory = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -41,70 +71,71 @@ in
       description = "Supplementary group that can read the effect summaries.";
     };
     userSessions = lib.mkEnableOption "dashboard authentication with existing Circus browser sessions";
-    autoscalerArgs = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      description = "Optional demand adapter flags to pass after the credential arguments.";
-      example = [
-        "--ready-target"
-        "9"
-      ];
-    };
-  }
-  // lib.mapAttrs (
-    _: description:
-    lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      inherit description;
-    }
-  ) keyOptions;
 
-  config = lib.mkIf cfg.enable {
-    systemd.services.circus-extras = {
-      description = "Circus dashboard and autoscaler API";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      serviceConfig = {
-        DynamicUser = true;
-        SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
-        LoadCredential =
-          lib.optional (cfg.apiKeyFile != null) "api:${cfg.apiKeyFile}"
-          ++ lib.optional (cfg.workerKeyFile != null) "workers:${cfg.workerKeyFile}"
-          ++ lib.optional (cfg.autoscalerKeyFile != null) "autoscaler:${cfg.autoscalerKeyFile}";
-        ExecStart = lib.escapeShellArgs (
-          [
-            (lib.getExe cfg.package)
-            "--circus-url"
-            cfg.circusUrl
-            "--port"
-            (toString cfg.port)
-          ]
-          ++ lib.optionals (cfg.apiKeyFile != null) [
-            "--api-key-file"
-            "%d/api"
-          ]
-          ++ lib.optionals (cfg.workerKeyFile != null) [
-            "--worker-key-file"
-            "%d/workers"
-          ]
-          ++ lib.optionals (cfg.autoscalerKeyFile != null) [
-            "--autoscaler-key-file"
-            "%d/autoscaler"
-          ]
-          ++ lib.optionals (cfg.effectsDirectory != null) [
-            "--effects-directory"
-            cfg.effectsDirectory
-          ]
-          ++ lib.optional cfg.userSessions "--user-sessions"
-          ++ cfg.autoscalerArgs
-        );
-        NoNewPrivileges = true;
-        ProtectHome = true;
-        ProtectSystem = "strict";
-        Restart = "on-failure";
+    autoscaler = {
+      enable = lib.mkEnableOption "the separate Circus autoscaler API";
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 8901;
+        description = "Autoscaler API port on loopback.";
+      };
+      workerKeyFile = lib.mkOption {
+        type = lib.types.str;
+        description = "Circus admin key used only for the complete worker inventory.";
+      };
+      keyFile = lib.mkOption {
+        type = lib.types.str;
+        description = "Bearer key accepted from rworker by the autoscaler API.";
+      };
+      extraArgs = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Extra demand adapter arguments.";
+        example = [
+          "--ready-target"
+          "9"
+        ];
       };
     };
   };
+
+  config.systemd.services = lib.mkMerge [
+    (lib.mkIf cfg.enable {
+      circus-extras = common // {
+        description = "Circus dashboard";
+        serviceConfig = serviceConfig // {
+          SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
+          LoadCredential = credentials;
+          ExecStart = command cfg.port (
+            lib.optionals (cfg.effectsDirectory != null) [
+              "--effects-directory"
+              cfg.effectsDirectory
+            ]
+            ++ lib.optional cfg.userSessions "--user-sessions"
+          );
+        };
+      };
+    })
+    (lib.mkIf adapter.enable {
+      circus-extras-autoscaler = common // {
+        description = "Circus autoscaler API";
+        serviceConfig = serviceConfig // {
+          LoadCredential = credentials ++ [
+            "workers:${adapter.workerKeyFile}"
+            "autoscaler:${adapter.keyFile}"
+          ];
+          ExecStart = command adapter.port (
+            [
+              "--adapter-only"
+              "--worker-key-file"
+              "%d/workers"
+              "--autoscaler-key-file"
+              "%d/autoscaler"
+            ]
+            ++ adapter.extraArgs
+          );
+        };
+      };
+    })
+  ];
 }

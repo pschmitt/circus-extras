@@ -28,15 +28,16 @@ origin. Configure Circus to require authentication for API reads.
 
 ## rworker autoscaler
 
-Set `workerKeyFile` to a separate Circus admin key and
-`autoscalerKeyFile` to a shared bearer key for this service and rworker.
+Enable `autoscaler.enable` to run a separate adapter process. Set
+`autoscaler.workerKeyFile` to a Circus admin key and
+`autoscaler.keyFile` to a shared bearer key for this service and rworker.
 The admin key is used exclusively for the full builder session inventory.
 The dashboard only sends the viewer key to Circus.
 
 Point rworker's Circus demand URL at the service and set its API key file to
 the shared key. Forward `/api/v1/operator/queue` and
 `/api/v1/operator/workers` if rworker runs on another host. Keep these routes
-on the private network. Use `autoscalerArgs` to pass `--system`,
+on the private network. Use `autoscaler.extraArgs` to pass `--system`,
 `--scan-limit` or `--ready-target`. Set the target one above the rworker
 launch threshold. The adapter's count is sufficient for the launch
 decision and can be smaller than the actual ready queue.
@@ -49,5 +50,7 @@ are no assigned jobs. It cannot make the job check and VM removal atomic.
 
 The `--qemu-overflow` mode forwards the queue report from a Circus instance
 with the native-first overflow hook. Stock Circus does not expose that
-report. Run this mode on a separate loopback port if also serving a native
-pool. The two modes share the assigned-worker checks.
+report. Requests with an explicit `features` query still use the native
+demand scan, so a single adapter can serve both pool types. The two modes
+share the assigned-worker checks. Pass `--adapter-only` for a dedicated
+service that cannot serve dashboard routes.
