@@ -1,24 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#141518"/>
-  <!-- hair tufts -->
-  <circle cx="13" cy="30" r="9" fill="#4c8dff"/>
-  <circle cx="51" cy="30" r="9" fill="#4c8dff"/>
-  <circle cx="10" cy="39" r="6.5" fill="#4c8dff"/>
-  <circle cx="54" cy="39" r="6.5" fill="#4c8dff"/>
-  <!-- face -->
-  <circle cx="32" cy="37" r="17" fill="#f2f2f4"/>
-  <!-- hat -->
-  <path d="M20.5 24 L32 4 L43.5 24 Z" fill="#46c07e"/>
-  <circle cx="32" cy="5" r="3.4" fill="#f5a524"/>
-  <rect x="18" y="22" width="28" height="4.5" rx="2.25" fill="#2f8a59"/>
+  <g stroke="#1b1d22" stroke-width="2" stroke-linejoin="round">
+    <!-- hair tufts -->
+    <circle cx="12" cy="31" r="9.5" fill="#4c8dff"/>
+    <circle cx="52" cy="31" r="9.5" fill="#4c8dff"/>
+    <circle cx="9" cy="41" r="7" fill="#4c8dff"/>
+    <circle cx="55" cy="41" r="7" fill="#4c8dff"/>
+    <!-- face -->
+    <circle cx="32" cy="38" r="18" fill="#f7f7f8"/>
+    <!-- hat -->
+    <path d="M20 25 L32 3.5 L44 25 Z" fill="#46c07e"/>
+    <rect x="17" y="22.5" width="30" height="5" rx="2.5" fill="#2f8a59"/>
+    <circle cx="32" cy="4.5" r="3.6" fill="#f5a524"/>
+  </g>
   <!-- eyes -->
-  <path d="M22.5 32 l3.5 -3.5 l3.5 3.5 l-3.5 3.5 Z" fill="#1b1d22" opacity=".18"/>
-  <path d="M34.5 32 l3.5 -3.5 l3.5 3.5 l-3.5 3.5 Z" fill="#1b1d22" opacity=".18"/>
-  <circle cx="26" cy="32" r="2.2" fill="#0c0d0f"/>
-  <circle cx="38" cy="32" r="2.2" fill="#0c0d0f"/>
+  <circle cx="25.5" cy="33" r="2.4" fill="#1b1d22"/>
+  <circle cx="38.5" cy="33" r="2.4" fill="#1b1d22"/>
   <!-- nose -->
-  <circle cx="32" cy="38.5" r="5" fill="#e5484d"/>
-  <circle cx="30.4" cy="37" r="1.4" fill="#ff9a9d"/>
+  <circle cx="32" cy="39.5" r="5.4" fill="#e5484d" stroke="#1b1d22" stroke-width="1.5"/>
+  <circle cx="30.3" cy="37.9" r="1.5" fill="#ff9a9d"/>
   <!-- smile -->
-  <path d="M23 44 Q32 53 41 44" fill="none" stroke="#e5484d" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M22.5 45.5 Q32 55 41.5 45.5" fill="none" stroke="#e5484d" stroke-width="2.8" stroke-linecap="round"/>
 </svg>
