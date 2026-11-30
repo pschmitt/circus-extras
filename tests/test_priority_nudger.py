@@ -4,7 +4,7 @@ from unittest.mock import patch
 from urllib.error import URLError
 from uuid import UUID
 
-from circus_extras.priority_nudger import nudge
+from circus_extras.priority_nudger import nudge, prepare_state
 
 
 def worker(name, system, jobs, features=()):
@@ -49,7 +49,7 @@ class PriorityNudgerTests(TestCase):
         self.api = API()
         self.state = sqlite3.connect(":memory:")
         self.addCleanup(self.state.close)
-        self.state.execute("CREATE TABLE attempts (build_id TEXT PRIMARY KEY, attempted_at REAL NOT NULL)")
+        prepare_state(self.state)
         self.bumped = []
 
     def run_nudger(self, bump=None, **kwargs):
@@ -86,3 +86,20 @@ class PriorityNudgerTests(TestCase):
             self.run_nudger(timed_out, cap=1)
         self.assertEqual(self.run_nudger(cap=1), 0)
         self.assertEqual(self.bumped, [self.api.rows[0]["id"]])
+
+    def test_resumes_after_blocked_candidates_and_wraps(self):
+        self.api.rows = [build(number) for number in range(1, 66)]
+        self.api.blocked = {row["id"] for row in self.api.rows[:-1]}
+        with patch.object(self.api, "get", wraps=self.api.get) as get:
+            self.assertEqual(self.run_nudger(), 0)
+            self.assertEqual(sum(
+                call.args[0].endswith("/dependencies") for call in get.call_args_list
+            ), 64)
+        self.api.rows[0]["status"] = "succeeded"
+        self.assertEqual(self.run_nudger(cap=1), 1)
+        last = self.api.rows[-1]
+        self.assertEqual(self.bumped, [last["id"]])
+        last["status"] = "running"
+        self.api.blocked.remove(self.api.rows[1]["id"])
+        self.assertEqual(self.run_nudger(cap=1), 1)
+        self.assertEqual(self.bumped[-1], self.api.rows[1]["id"])

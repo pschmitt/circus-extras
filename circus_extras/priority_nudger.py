@@ -40,6 +40,22 @@ def fits(build, worker):
     return set(features) <= set(worker["supported_features"])
 
 
+def prepare_state(state):
+    with state:
+        state.execute(
+            "CREATE TABLE IF NOT EXISTS attempts (build_id TEXT PRIMARY KEY, attempted_at REAL NOT NULL)"
+        )
+        state.execute(
+            "CREATE TABLE IF NOT EXISTS scan_cursor ("
+            "singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
+            "created_at TEXT NOT NULL, build_id TEXT NOT NULL)"
+        )
+
+
+def build_key(build):
+    return build["created_at"], build["id"]
+
+
 def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit=500):
     try:
         workers = inventory.get("/admin/builders/sessions/connected")
@@ -73,16 +89,23 @@ def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit
     seen = {b["drv_path"] for b in running}
     pending = sorted(
         circus.builds("pending", system=X86, limit=scan_limit),
-        key=lambda b: (-b["priority"], b["created_at"], b["id"]),
+        key=lambda b: (-b["priority"], *build_key(b)),
     )
 
+    cursor = state.execute("SELECT created_at, build_id FROM scan_cursor").fetchone()
+    prioritized = [build for build in pending if build["priority"] > 0]
+    ordinary = [build for build in pending if build["priority"] == 0]
+    if cursor:
+        ordinary.sort(key=lambda build: build_key(build) <= cursor)
+
     changed = checked = 0
-    for build in pending:
+    last_checked = None
+    for build in prioritized + ordinary:
         if changed >= budget or checked >= 64 or not slots:
             break
         build_id = str(UUID(build["id"]))
         drv = build["drv_path"]
-        if build["is_aggregate"] or drv in seen or build["priority"] < 0:
+        if build["is_aggregate"] or drv in seen:
             continue
         slot = next((i for i, worker in enumerate(slots) if fits(build, worker)), None)
         if slot is None:
@@ -92,6 +115,8 @@ def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit
         ).fetchone():
             continue
         checked += 1
+        if build["priority"] == 0:
+            last_checked = build_key(build)
         if any(d["status"] != "succeeded" for d in circus.get(f"/builds/{build_id}/dependencies")):
             continue
         slots.pop(slot)
@@ -110,6 +135,9 @@ def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit
         if inserted:
             bump(build_id)
             changed += 1
+    if last_checked:
+        with state:
+            state.execute("INSERT OR REPLACE INTO scan_cursor VALUES (1, ?, ?)", last_checked)
     return changed
 
 
@@ -129,10 +157,7 @@ def run(circus, inventory, writer, state_dir, psi_threshold):
 
     state = sqlite3.connect(state_dir / "attempts.sqlite3")
     try:
-        with state:
-            state.execute(
-                "CREATE TABLE IF NOT EXISTS attempts (build_id TEXT PRIMARY KEY, attempted_at REAL NOT NULL)"
-            )
+        prepare_state(state)
         changed = nudge(circus, inventory, bump, state, psi_threshold=psi_threshold)
         if changed:
             LOG.info("Bumped %d dependency-ready x86 builds", changed)
