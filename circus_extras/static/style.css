@@ -246,6 +246,7 @@ button.cell:hover { transform: scale(1.25); }
 .repo-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
 .repo { display: grid; grid-template-columns: minmax(0, 1fr) 170px 76px 76px; gap: 16px; align-items: center; width: 100%; padding: 12px 16px; border-bottom: 1px solid var(--raised); text-align: left; box-shadow: inset 3px 0 0 var(--edge, var(--queued)); }
 .repo:hover, .repo[aria-pressed="true"] { background: var(--raised); }
+.repo { cursor: pointer; }
 .repo-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .repo-name { font: 600 0.8125rem var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }

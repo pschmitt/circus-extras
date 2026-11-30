@@ -410,16 +410,23 @@ function renderRepos(repos) {
     }
     const site = forge(repo.url);
     const id = el("span", "repo-id");
-    const name = site ? external(site.base, "repo-name", repo.name) : el("span", "repo-name", repo.name);
+    // The repository opens its evaluations here; the forge link sits in the subtitle.
+    const name = link(`#repo/${repo.id}`, "repo-name", repo.name);
     const sub = el("span", "repo-sub");
     if (last) {
       const commit = commitLink(last.commit, repo.url);
       commit.className = "plain mono";
-      sub.append(commit, " ", link(`#eval/${last.id}`, "plain", STATE_LABEL[last.result] || last.result), ` · ${ago(last.time)} · `);
+      sub.append(commit, " ", link(`#eval/${last.id}`, "plain", STATE_LABEL[last.result] || last.result), ` · ${ago(last.time)}`);
     }
-    sub.append(link(`#repo/${repo.id}`, "plain", "evaluations"));
+    if (site) {
+      if (last) sub.append(" · ");
+      sub.append(external(site.base, "plain", /gitlab/.test(site.base) ? "GitLab ↗" : "GitHub ↗"));
+    }
     id.append(name, sub);
     row.append(id, bars, median, rate);
+    row.addEventListener("click", event => {
+      if (!event.target.closest("a") && !getSelection()?.toString()) location.hash = `#repo/${repo.id}`;
+    });
     return row;
   });
   $("#repo-list").replaceChildren(...(rows.length ? rows : [el("p", "empty", "No repositories.")]));
