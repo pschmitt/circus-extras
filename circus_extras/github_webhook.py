@@ -104,13 +104,34 @@ class ApprovalStore:
             return
         allowed_authors = json.loads(self.author_file.read_bytes())
         approval = arm_pr_approval(payload, slug, allowed_authors)
-        if approval is None:
+        if approval is not None:
+            number, commit = approval
+            self.run(
+                "SELECT circus_extras_scheduler.approve_pull_request(:'repository', :'number', :'commit');",
+                repository=f"https://github.com/{slug}", number=number, commit=commit,
+            )
+        if payload.get("action") == "reopened":
+            self.reopen(payload, project)
+
+    def reopen(self, payload, project):
+        number = payload.get("number")
+        pr = payload.get("pull_request") or {}
+        commit = (pr.get("head") or {}).get("sha")
+        base = (pr.get("base") or {}).get("ref")
+        updated_at = pr.get("updated_at")
+        if (
+            type(number) is not int or not 0 < number <= 2_147_483_647
+            or pr.get("state") != "open" or pr.get("draft") is not False
+            or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+            or not isinstance(base, str) or not base or not isinstance(updated_at, str)
+        ):
             return
-        number, commit = approval
-        self.run(
-            "SELECT circus_extras_scheduler.approve_pull_request(:'repository', :'number', :'commit');",
-            repository=f"https://github.com/{slug}", number=number, commit=commit,
-        )
+        reopened_at = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+        if reopened_at.tzinfo is not None:
+            self.run(
+                "SELECT circus_extras_scheduler.reopen_pull_request(:'project', :'number', :'commit', :'base', :'reopened');",
+                project=project, number=number, commit=commit, base=base, reopened=reopened_at.isoformat(),
+            )
 
     def run(self, sql, **parameters):
         args = [

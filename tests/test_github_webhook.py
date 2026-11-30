@@ -5,11 +5,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import UUID
 
-from circus_extras.github_webhook import APP_PATH, Handler, arm_pr_approval, project_for, signature
+from circus_extras.github_webhook import APP_PATH, ApprovalStore, Handler, arm_pr_approval, project_for, signature
 
 
 PROJECT = UUID(int=1)
@@ -48,6 +49,32 @@ class StockCircus:
 
 
 class WebhookTest(unittest.TestCase):
+    def test_reopen_is_independent_of_worker_approval_and_uses_the_signed_head(self):
+        with TemporaryDirectory() as directory:
+            authors = Path(directory) / "authors"
+            authors.write_text("[123]")
+            store = ApprovalStore("test", authors, "psql")
+            commit = "a" * 40
+            payload = {"action": "reopened", "number": 42, "pull_request": {
+                "user": {"id": 124},
+                "head": {"sha": commit, "repo": {"full_name": "fork/repo"}},
+                "base": {"ref": "main"},
+                "draft": False,
+                "state": "open",
+                "updated_at": "2026-11-30T15:00:00Z",
+            }}
+            with patch.object(store, "run") as run:
+                store.record(payload, "owner/repo", PROJECT)
+                self.assertIn("reopen_pull_request", run.call_args.args[0])
+                self.assertEqual(run.call_args.kwargs, {
+                    "project": PROJECT, "number": 42, "commit": commit,
+                    "base": "main", "reopened": "2026-11-30T15:00:00+00:00",
+                })
+                run.reset_mock()
+                payload["pull_request"]["draft"] = True
+                store.record(payload, "owner/repo", PROJECT)
+                run.assert_not_called()
+
     def test_pr_approval_requires_a_same_repository_non_draft_source(self):
         repo = {"full_name": "Owner/Repo"}
         pr = {

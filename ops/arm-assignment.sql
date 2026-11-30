@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS circus_extras_scheduler.approved_pull_requests (
   PRIMARY KEY (repository_url, number, commit_hash)
 );
 
+-- Serialize close/reopen per PR and ignore deliveries older than the last one.
+CREATE TABLE IF NOT EXISTS circus_extras_scheduler.pull_request_lifecycle (
+  project_id uuid NOT NULL REFERENCES public.projects ON DELETE CASCADE,
+  number integer NOT NULL CHECK (number > 0),
+  event_at timestamptz NOT NULL,
+  PRIMARY KEY (project_id, number)
+);
+
 CREATE OR REPLACE FUNCTION circus_extras_scheduler.approve_pull_request(
   pr_repository text, pr_number integer, pr_commit text
 )
@@ -41,10 +49,20 @@ CREATE OR REPLACE FUNCTION circus_extras_scheduler.close_pull_request(
   pr_project uuid, pr_number integer, pr_closed_at timestamptz
 )
 RETURNS void
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
+BEGIN
+  INSERT INTO circus_extras_scheduler.pull_request_lifecycle AS lifecycle
+  VALUES (pr_project, pr_number, pr_closed_at)
+  ON CONFLICT (project_id, number) DO UPDATE
+  SET event_at = excluded.event_at
+  WHERE lifecycle.event_at < excluded.event_at;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
   UPDATE public.evaluations e
   SET status = 'cancelled', error_message = 'GitHub pull request closed'
   FROM public.jobsets j
@@ -53,15 +71,61 @@ AS $$
     AND e.status IN ('pending', 'running');
 
   UPDATE public.builds b
-  SET status = 'cancelled', completed_at = now(), error_message = 'GitHub pull request closed'
+  SET status = 'cancelled', completed_at = pr_closed_at, error_message = 'GitHub pull request closed'
   FROM public.evaluations e JOIN public.jobsets j ON j.id = e.jobset_id
   WHERE b.evaluation_id = e.id AND j.project_id = pr_project
     AND e.pr_number = close_pull_request.pr_number AND e.evaluation_time <= pr_closed_at
     AND b.status IN ('pending', 'running');
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION circus_extras_scheduler.reopen_pull_request(
+  pr_project uuid, pr_number integer, pr_commit text, pr_base text, pr_reopened_at timestamptz
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  INSERT INTO circus_extras_scheduler.pull_request_lifecycle AS lifecycle
+  VALUES (pr_project, pr_number, pr_reopened_at)
+  ON CONFLICT (project_id, number) DO UPDATE
+  SET event_at = excluded.event_at
+  WHERE lifecycle.event_at <= excluded.event_at;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  WITH reopened AS (
+    UPDATE public.evaluations e
+    SET status = 'pending', evaluation_time = now(), error_message = NULL,
+        inputs_hash = NULL, started_at = NULL, finished_at = NULL, orphaned_count = 0
+    FROM public.jobsets j
+    WHERE e.jobset_id = j.id AND j.project_id = pr_project
+      AND j.enabled AND j.trigger_mode = 'source_change' AND e.pr_base_branch = pr_base
+      AND e.pr_number = reopen_pull_request.pr_number AND e.commit_hash = pr_commit
+      AND e.source_scope = 'change-request:' || reopen_pull_request.pr_number::text
+      AND e.superseded_by IS NULL AND e.evaluation_time <= pr_reopened_at
+      AND (
+        (e.status = 'cancelled' AND e.error_message = 'GitHub pull request closed')
+        OR (e.status = 'completed' AND EXISTS (
+          SELECT FROM public.builds b
+          WHERE b.evaluation_id = e.id AND b.status = 'cancelled'
+            AND b.error_message = 'GitHub pull request closed'
+            AND b.completed_at <= pr_reopened_at
+        ))
+      )
+    RETURNING e.id
+  )
+  DELETE FROM public.builds b USING reopened
+  WHERE b.evaluation_id = reopened.id AND b.status NOT IN ('running', 'succeeded');
+END;
 $$;
 
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request(text, integer, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.reopen_pull_request(uuid, integer, text, text, timestamptz) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION circus_extras_scheduler.arm_assignment()
 RETURNS trigger
