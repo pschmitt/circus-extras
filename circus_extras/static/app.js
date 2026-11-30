@@ -347,7 +347,7 @@ function renderTotals(totals) {
     ["Queued", fmt(totals.queued), "pending now"],
     ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`, `of ${fmt(finished)} finished`, "ok"],
   ];
-  const targets = {Failed: "#jobs/fail", Running: "#jobs/run", Queued: "#jobs/queued", Succeeded: "#jobs/ok"};
+  const targets = {"Total builds": "#", Failed: "#jobs/fail", Running: "#jobs/run", Queued: "#jobs/queued", Succeeded: "#jobs/ok"};
   $("#totals").replaceChildren(...tiles.map(([label, value, sub, tone]) => {
     const tile = targets[label] ? link(targets[label], "stat") : el("div", "stat");
     if (tone) tile.dataset.tone = tone;
@@ -967,7 +967,7 @@ async function loadJobs(state) {
 
 function renderJobs() {
   const filter = JOB_TABS.some(([key]) => key === view.jobsFilter) ? view.jobsFilter : "run";
-  const totals = view.data.totals;
+  const totals = view.data?.totals || {};
   const counts = {fail: totals.failed, run: totals.running, queued: totals.queued, ok: totals.succeeded};
   const label = JOB_TABS.find(([key]) => key === filter)[1];
   loadJobs(filter);
@@ -1169,6 +1169,17 @@ function loadingNote(text) {
   return note;
 }
 
+// A view that fails to draw says so instead of leaving the old one up.
+function guarded(draw) {
+  try {
+    draw();
+  } catch (error) {
+    console.error(error);
+    $("#evals").replaceChildren(link("#", "back", "← all evaluations"),
+      el("p", "empty", `This view could not be drawn (${error.message}). Reload the page to pick up the latest dashboard.`));
+  }
+}
+
 function renderLoading() {
   const page = currentPage();
   document.body.dataset.page = page;
@@ -1185,12 +1196,20 @@ function renderLoading() {
 
 function render() {
   const data = view.data;
-  if (!data) return;
+  // Without the board yet, a click still lands somewhere: the jobs list loads
+  // on its own, everything else says it is waiting for Circus.
+  if (!data) {
+    if (view.jobsFilter) guarded(renderJobs);
+    else renderLoading();
+    markNav();
+    settleIn();
+    return;
+  }
   const active = document.activeElement;
   const typing = active?.dataset?.cardFilter
     ? {key: active.dataset.cardFilter, start: active.selectionStart, end: active.selectionEnd}
     : null;
-  renderPage();
+  guarded(renderPage);
   if (typing) {
     const input = [...document.querySelectorAll("input[data-card-filter]")].find(node => node.dataset.cardFilter === typing.key);
     if (input) {
