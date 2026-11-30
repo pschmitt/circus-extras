@@ -13,7 +13,7 @@ function element(tag, text, className) {
 
 async function get(path, kind = "json") {
   const response = await fetch(path, { cache: "no-store" });
-  if (!response.ok) throw new Error(`Circus returned HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(`Circus returned HTTP ${response.status}`), {status: response.status});
   return response[kind]();
 }
 
@@ -158,7 +158,9 @@ async function display() {
     }
     if (request === navigation) notice.textContent = "";
   } catch (error) {
-    if (request === navigation) notice.textContent = error.message;
+    if (request !== navigation) return;
+    if (error.status === 401) notice.replaceChildren(link("Sign in to Circus", "/login"));
+    else notice.textContent = error.message;
   }
 }
 

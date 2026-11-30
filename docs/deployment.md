@@ -21,6 +21,11 @@ audience. The app only proxies the listed dashboard and build routes.
 Set `effectsDirectory` and `effectsGroup` to show the publishing service's
 public status snapshots. The dashboard lists the names and states of effects.
 
+For an existing Circus dashboard origin, enable `userSessions` to pass
+only the Circus session cookies to the read-only API calls. Keep
+`/login` and the identity provider callbacks routed to Circus on the same
+origin. Configure Circus to require authentication for API reads.
+
 ## rworker autoscaler
 
 Set `workerKeyFile` to a separate Circus admin key and

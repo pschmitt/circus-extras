@@ -40,6 +40,7 @@ in
       default = null;
       description = "Supplementary group that can read the effect summaries.";
     };
+    userSessions = lib.mkEnableOption "dashboard authentication with existing Circus browser sessions";
     autoscalerArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -96,6 +97,7 @@ in
             "--effects-directory"
             cfg.effectsDirectory
           ]
+          ++ lib.optional cfg.userSessions "--user-sessions"
           ++ cfg.autoscalerArgs
         );
         NoNewPrivileges = true;

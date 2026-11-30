@@ -1,6 +1,7 @@
 from argparse import ArgumentParser
 from functools import partial
 from hmac import compare_digest
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -25,6 +26,9 @@ DASHBOARD_ROUTES = {
 ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
 PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
+BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
+PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
+SESSION_COOKIES = ("circus_user_session", "circus_session")
 
 
 def recent_effects(directory):
@@ -72,6 +76,12 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, data):
         self.respond(200, "application/json", json.dumps(data).encode())
 
+    def redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         url = urlsplit(self.path)
         path = url.path
@@ -83,22 +93,30 @@ class Handler(BaseHTTPRequestHandler):
             elif path in DASHBOARD_ROUTES or BUILD_ROUTE.fullmatch(path):
                 self.proxy(path)
             elif PROJECT_ROUTE.fullmatch(path):
-                self.json(self.circus.get(path, limit=50))
+                self.json(self.circus.get(path, limit=50, cookie=self.dashboard_cookie()))
             elif path == "/effects":
+                if self.options.user_sessions:
+                    self.circus.get("/builds", limit=1, cookie=self.dashboard_cookie())
                 self.json(recent_effects(self.options.effects_directory))
+            elif (match := BUILD_LINK.fullmatch(path)):
+                self.redirect("/#build/" + match[1])
+            elif (match := PROJECT_LINK.fullmatch(path)):
+                self.redirect("/#project/" + match[1])
+            elif path in {"/dash", "/simple"}:
+                self.redirect("/")
             elif path in {"/api/v1/operator/queue", "/api/v1/operator/workers"}:
                 self.autoscaler(path, parse_qs(url.query, keep_blank_values=True))
             else:
                 self.send_error(404)
         except HTTPError as error:
-            status = 404 if error.code == 404 else 502
+            status = error.code if error.code in {401, 403, 404} else 502
             error.close()
             self.send_error(status)
         except (URLError, OSError, ValueError, KeyError):
             self.send_error(502, "Circus data is unavailable")
 
     def proxy(self, path):
-        with self.circus.open(path) as response:
+        with self.circus.open(path, cookie=self.dashboard_cookie()) as response:
             if path.endswith("/log/stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -114,6 +132,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 content_type = "text/plain; charset=utf-8" if path.endswith("/log") else "application/json"
                 self.respond(200, content_type, response.read())
+
+    def dashboard_cookie(self):
+        if not self.options.user_sessions:
+            return None
+        cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        return "; ".join(cookies[name].OutputString() for name in SESSION_COOKIES if name in cookies)
 
     def autoscaler(self, path, query):
         if self.options.autoscaler_key_file is None:
@@ -152,6 +176,7 @@ def main():
     parser.add_argument("--ready-target", default=9, type=int)
     parser.add_argument("--qemu-overflow", action="store_true", help="Use the scheduler's QEMU overflow report")
     parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
+    parser.add_argument("--user-sessions", action="store_true", help="Use Circus browser sessions for the dashboard")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()
     if options.autoscaler_key_file and not options.worker_key_file:

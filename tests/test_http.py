@@ -1,5 +1,6 @@
 from functools import partial
 from http.server import ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,13 +21,16 @@ class ServerTests(unittest.TestCase):
         key_path = Path(temp.name, "adapter-key")
         key_path.write_text("test-only-key")
         circus = FakeCircus(pending=[build("ready")])
+        self.circus = circus
         options = SimpleNamespace(
             autoscaler_key_file=key_path,
             system="x86_64-linux",
             scan_limit=100,
             ready_target=9,
             qemu_overflow=False,
+            user_sessions=False,
         )
+        self.options = options
         handler = partial(Handler, circus=circus, worker_client=circus, options=options)
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.addCleanup(server.server_close)
@@ -54,3 +58,19 @@ class ServerTests(unittest.TestCase):
             urlopen(self.url + "/admin/builders/sessions", timeout=2)
         self.addCleanup(result.exception.close)
         self.assertEqual(result.exception.code, 404)
+
+    def test_dashboard_forwards_only_circus_session_cookies(self):
+        self.options.user_sessions = True
+
+        def overview(path, *, cookie):
+            self.assertEqual(path, "/operator/overview")
+            self.assertEqual(cookie, "circus_user_session=sample")
+            return BytesIO(b"{}")
+
+        self.circus.open = overview
+        request = Request(
+            self.url + "/operator/overview",
+            headers={"Cookie": "unrelated=value; circus_user_session=sample"},
+        )
+        with urlopen(request, timeout=2) as response:
+            self.assertEqual(json.load(response), {})
