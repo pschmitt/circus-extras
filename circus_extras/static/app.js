@@ -581,6 +581,10 @@ function renderWorkers(workers) {
   const details = $("#workers-offline");
   details.hidden = !away.length;
   details.querySelector("summary").textContent = `${away.length} offline`;
+  if (currentPage() === "workers" && !details.dataset.opened) {
+    details.open = true;
+    details.dataset.opened = "true";
+  }
   if (details.open || !details.dataset.rendered) {
     $("#workers-offline-list").replaceChildren(...away.map(workerTile));
     details.dataset.rendered = "true";
@@ -602,9 +606,16 @@ function renderEffects(runs) {
   $("#effect-list").replaceChildren(...(rows.length ? rows : [el("p", "empty", "No publishing runs recorded.")]));
 }
 
-function markNav() {
+const PAGES = ["repos", "workers", "effects"];
+
+function currentPage() {
   const page = location.hash.slice(1).split("/")[0];
-  const current = ["repos", "workers", "effects"].includes(page) ? page : "evals";
+  return PAGES.includes(page) ? page : "evals";
+}
+
+function markNav() {
+  const current = currentPage();
+  document.body.dataset.page = current;
   for (const anchor of document.querySelectorAll(".nav a")) {
     if (anchor.dataset.nav === current) anchor.setAttribute("aria-current", "page");
     else anchor.removeAttribute("aria-current");
@@ -1064,6 +1075,7 @@ setInterval(() => {
 
 addEventListener("hashchange", () => {
   readHash();
+  if (currentPage() !== document.body.dataset.page) scrollTo({top: 0});
   if (view.jobsFilter) scrollTo({top: 0, behavior: "smooth"});
   if (!location.hash.startsWith("#build/")) {
     view.follow = true;
@@ -1079,4 +1091,5 @@ if (matchMedia("(max-width: 760px)").matches) {
   $("#log-toggle").setAttribute("aria-expanded", "false");
 }
 readHash();
+markNav();
 connect();

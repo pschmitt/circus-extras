@@ -248,6 +248,20 @@ button.cell:hover { transform: scale(1.25); }
 .tip-action { font: 500 12px var(--sans); padding: 5px 10px; border-radius: 6px; background: #262930; color: var(--ink); text-decoration: none; }
 .tip-action:hover { background: #30343c; color: var(--ink-strong); }
 
+/* one page per nav entry */
+body:not([data-page="evals"]) #totals,
+body:not([data-page="evals"]) #chips,
+body:not([data-page="evals"]) .layout { display: none; }
+body[data-page="evals"] .lower { display: none; }
+body:not([data-page="evals"]) .lower { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
+body:not([data-page="repos"]) .repos-panel,
+body:not([data-page="workers"]) .workers-panel,
+body:not([data-page="effects"]) .effects-panel { display: none; }
+body[data-page="repos"] .repos-panel,
+body[data-page="workers"] .workers-panel,
+body[data-page="effects"] .effects-panel { grid-area: auto; }
+body[data-page="repos"] .repo-grid { grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); }
+
 /* narrower screens */
 @media (max-width: 1100px) {
   .lower { grid-template-columns: minmax(0, 1fr); grid-template-areas: "repos" "workers" "effects"; }
