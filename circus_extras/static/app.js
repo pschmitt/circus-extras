@@ -543,8 +543,10 @@ function workerTile(worker) {
   const status = el("span", "worker-status", worker.jobs ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status.toLowerCase());
   status.dataset.busy = String(worker.jobs > 0);
   const pips = el("span", "slots");
-  for (let slot = 0; slot < Math.min(worker.max_jobs, 16); slot++) pips.append(el("i", slot < worker.jobs ? "on" : null));
-  row.append(el("span", "worker-name", worker.name), status, pips, el("span", "worker-system", worker.system));
+  for (let slot = 0; slot < Math.min(Math.max(worker.max_jobs, worker.jobs), 16); slot++) {
+    pips.append(el("i", slot < worker.jobs ? (slot < worker.max_jobs ? "on" : "on over") : null));
+  }
+  row.append(el("span", "worker-name", worker.name), el("span", "worker-system", worker.system), pips, status);
   return row;
 }
 
