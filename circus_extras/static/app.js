@@ -886,12 +886,58 @@ async function openLog(job) {
   try {
     const response = await fetch(`/builds/${id}/log`, {cache: "no-store"});
     if (view.log.id !== id) return;
-    const text = response.ok ? await response.text() : "No log available.";
+    if (!response.ok) return offerProducerLog(job);
+    const text = await response.text();
+    if (!text.trim()) return offerProducerLog(job);
     appendLines(text.replace(/\n$/, "").split("\n").slice(-MAX_LOG_LINES));
     logBody.scrollTop = logBody.scrollHeight;
   } catch {
     if (view.log.id === id) appendLines(["No log available."]);
   }
+}
+
+// A build substituted from the cache has no log; offer the one of the build that produced it.
+async function offerProducerLog(job) {
+  const id = job.id;
+  appendLines([job.started && job.completed && job.completed - job.started < 5
+    ? "No log: this build's output came straight from the cache."
+    : "No log was recorded for this build."]);
+  let source = null;
+  try {
+    const response = await fetch(`/board/builds/${id}/log-source`, {cache: "no-store"});
+    if (response.ok) source = await response.json();
+  } catch { /* lookup is best effort */ }
+  if (view.log.id !== id) return;
+  if (!source || source.id === id) {
+    appendLines(["No earlier build of this job has a log either."]);
+    return;
+  }
+  const note = el("span", "log-offer");
+  const label = source.kind === "same_derivation"
+    ? `The build that produced this output (${STATE_LABEL[source.state] || source.status}${source.completed ? `, ${ago(source.completed)}` : ""}) has one.`
+    : `An earlier build of this job (a different derivation, ${STATE_LABEL[source.state] || source.status}${source.completed ? `, ${ago(source.completed)}` : ""}) has one.`;
+  const button = el("button", "tip-action", "Show that log");
+  button.type = "button";
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const response = await fetch(`/builds/${source.id}/log`, {cache: "no-store"});
+      if (view.log.id !== id) return;
+      resetLog(false);
+      appendLines([`— log of build ${source.id}${source.kind === "same_derivation" ? ", which produced this output" : ", same job, different derivation"} —`]);
+      appendLines((response.ok ? await response.text() : "That log is unavailable.").replace(/\n$/, "").split("\n").slice(-MAX_LOG_LINES));
+      logBody.scrollTop = logBody.scrollHeight;
+      $("#log-raw").href = `/builds/${source.id}/log`;
+      $("#log-raw").hidden = false;
+    } catch {
+      button.disabled = false;
+    }
+  });
+  const links = el("span", "log-offer-actions");
+  links.append(button);
+  if (source.evaluation_id) links.append(link(`#eval/${source.evaluation_id}`, "tip-action", "Its evaluation"));
+  note.append(label, links);
+  logBody.append(note);
 }
 
 function logMeta(job, owner) {

@@ -33,6 +33,7 @@ ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 BUILD_ROUTE = re.compile(rf"/builds/{ID}(?:/(?:dependencies|log(?:/stream)?))?")
 PROJECT_ROUTE = re.compile(rf"/projects/{ID}/builds")
 BOARD_EVALUATION = re.compile(rf"/board/evaluations/({ID})")
+LOG_SOURCE = re.compile(rf"/board/builds/({ID})/log-source")
 EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za-z0-9_.+-]{0,120})/log")
 EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
@@ -152,6 +153,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.board_data())
             elif path == "/board/stream":
                 self.board_stream()
+            elif (match := LOG_SOURCE.fullmatch(path)):
+                source = self.board.log_source(match[1], self.dashboard_cookie())
+                if source is None:
+                    self.send_error(404)
+                else:
+                    self.json(source)
             elif (match := BOARD_EVALUATION.fullmatch(path)):
                 evaluations = self.board.evaluation_detail(match[1], self.dashboard_cookie())
                 commit = evaluations[0]["commit"]

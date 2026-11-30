@@ -11,6 +11,7 @@ MAX_JOBS = 600
 JOBSET_TTL = 300
 HISTORY_TTL = 60
 SUMMARY_CACHE = 4096
+LOG_SEARCH = 400
 
 OK = {"succeeded"}
 WAITING = {"pending", "running"}
@@ -233,6 +234,39 @@ class Board:
             rows.extend(other for other in siblings
                         if other["commit_hash"] == row["commit_hash"] and other.get("pr_number") == row.get("pr_number"))
         return [self.evaluation(other, jobsets, cookie) for other in rows]
+
+    def log_source(self, build_id, cookie=None):
+        """A build whose log covers build_id: itself, or the build that produced its cached output.
+
+        A build that was substituted from the cache has no log of its own. The
+        newest earlier build of the same derivation with a log produced it; failing
+        that, the newest build of the same job with a log is the next best thing.
+        """
+        build = self.circus.get(f"/builds/{build_id}", cookie=cookie)
+        if build.get("log_path"):
+            return {"id": build["id"], "kind": "own"}
+        params = {"job_name": build["job_name"]}
+        if build.get("system"):
+            params["system"] = build["system"]
+        rows = self.page("/builds", cookie, LOG_SEARCH, **params)
+        candidates = [
+            row for row in rows
+            if row["job_name"] == build["job_name"] and row["id"] != build["id"] and row.get("log_path")
+        ]
+        match = next((row for row in candidates if row["drv_path"] == build["drv_path"]), None)
+        kind = "same_derivation"
+        if match is None and candidates:
+            match, kind = candidates[0], "same_job"
+        if match is None:
+            return None
+        return {
+            "id": match["id"],
+            "kind": kind,
+            "status": match["status"],
+            "state": state(match["status"]),
+            "evaluation_id": match.get("evaluation_id"),
+            "completed": timestamp(match.get("completed_at")),
+        }
 
     def snapshot(self, cookie=None):
         overview = self.circus.get("/operator/overview", cookie=cookie)

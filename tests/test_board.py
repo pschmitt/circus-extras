@@ -59,6 +59,12 @@ class BoardCircus:
             if "jobset_id" in params:
                 rows = [row for row in rows if row["jobset_id"] == params["jobset_id"]]
             return {"items": rows[: params["limit"]], "total": len(rows)}
+        if path.startswith("/builds/"):
+            return next(row for rows in self.builds.values() for row in rows if row["id"] == path.rsplit("/", 1)[1])
+        if path == "/builds" and "evaluation_id" not in params:
+            rows = [row for rows in self.builds.values() for row in rows if params["job_name"] in row["job_name"]]
+            start = params["offset"]
+            return {"items": rows[start : start + params["limit"]], "total": len(rows)}
         if path == "/builds":
             rows = self.builds.get(params["evaluation_id"], [])
             start = params["offset"]
@@ -144,6 +150,22 @@ class BoardTests(unittest.TestCase):
         self.assertEqual([(run["result"], run["duration"], run["jobsets"]) for run in runs], [("fail", 300, 2)])
         detail = board.evaluation_detail("m")
         self.assertEqual(sorted(row["jobset"] for row in detail), ["main", "main-arm"])
+
+
+    def test_cached_build_borrows_the_log_of_the_build_that_produced_it(self):
+        circus = BoardCircus()
+        cached = dict(build("new", "succeeded", name="pkg"), drv_path="/nix/store/a.drv", log_path=None)
+        producer = dict(build("old", "succeeded", name="pkg"), drv_path="/nix/store/a.drv", log_path="/logs/old")
+        other = dict(build("other", "succeeded", name="pkg"), drv_path="/nix/store/b.drv", log_path="/logs/other")
+        lookalike = dict(build("pkg2", "succeeded", name="pkg-extra"), drv_path="/nix/store/a.drv", log_path="/logs/x")
+        circus.builds = {"e1": [cached, other, lookalike, producer]}
+        board = Board(circus)
+        self.assertEqual(board.log_source("new")["id"], "old")
+        self.assertEqual(board.log_source("new")["kind"], "same_derivation")
+        circus.builds = {"e1": [cached, other]}
+        self.assertEqual((board.log_source("new")["id"], board.log_source("new")["kind"]), ("other", "same_job"))
+        circus.builds = {"e1": [cached]}
+        self.assertIsNone(board.log_source("new"))
 
 
 class SignedOutCircus:
