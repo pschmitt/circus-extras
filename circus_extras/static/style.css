@@ -223,7 +223,8 @@ button.cell:hover { transform: scale(1.25); }
 .repo { display: grid; grid-template-columns: minmax(0, 1fr) 170px 76px 76px; gap: 16px; align-items: center; width: 100%; padding: 12px 16px; border-bottom: 1px solid var(--raised); text-align: left; box-shadow: inset 3px 0 0 var(--edge, var(--queued)); }
 .repo:hover, .repo[aria-pressed="true"] { background: var(--raised); }
 .repo-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.repo-name { font: 600 13px var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repo-name { font: 600 13px var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
+a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .repo-sub { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metric { display: flex; flex-direction: column; align-items: flex-end; }
 .metric b { font: 600 13px var(--mono); color: var(--ink-strong); white-space: nowrap; }
@@ -410,7 +411,11 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .effect-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .effect-row .effect-main { grid-column: 1 / -1; grid-row: 2; }
   .effect-row .effect-when { display: none; }
-  .repo-grid { grid-template-columns: minmax(0, 1fr); }
+  .repo-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
+  .repo { border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); box-shadow: inset 3px 0 0 var(--edge, var(--queued)); }
+  a.repo-name:hover { text-decoration: none; }
+  .worker-grid { gap: 8px; padding: 8px; }
+  .worker-item, .worker-grid .worker-item:last-child { border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); overflow: hidden; }
   .repo { grid-template-columns: minmax(0, 1fr) auto auto; }
   .repo .bars { justify-content: flex-start; }
   .repo .bars { grid-column: 1 / -1; grid-row: 2; }
@@ -433,6 +438,10 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   dialog.palette::before { content: ""; align-self: center; flex: none; width: 36px; height: 4px; margin-top: 8px; border-radius: 2px; background: #3a3d44; }
   .palette-list { touch-action: pan-y; }
   .palette footer { display: none; }
+}
+/* touch screens: a tap must not leave hover underlines behind */
+@media (hover: none) {
+  a.plain:hover, a.repo-name:hover, a.subject:hover, .jobset-name:hover, .job-name:hover, .worker-job:hover, .count:hover { text-decoration: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .s-run, .bar-run.r-run, .live .dot, .log-title .dot, .cursor { animation: none !important; }
