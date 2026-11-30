@@ -9,6 +9,36 @@ const followButton = $("#follow");
 const MAX_LOG_LINES = 2000;
 const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const STATE_LABEL = {ok: "succeeded", fail: "failed", run: "running", queued: "queued", skip: "cancelled"};
+
+// A build that failed only because something it depends on failed never ran and has no log.
+const DEPENDENCY = /\bdependency\s+(\S+?)\s+finished as\b/;
+
+function plainError(job) {
+  return String(job?.error || "").replace(/\u001b?\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+function dependencyFailed(job) {
+  return job?.state === "fail" && (job.status === "dependency_failed" || DEPENDENCY.test(plainError(job)));
+}
+
+function jobLabel(job) {
+  return dependencyFailed(job) ? "dep. failed" : STATE_LABEL[job.state];
+}
+
+// Follow "dependency X finished as failed" inside the evaluation to the build that really failed.
+function rootFailure(job, evaluation) {
+  const jobs = evaluation?.jobs || [];
+  const seen = new Set();
+  let current = job;
+  while (current && dependencyFailed(current) && !seen.has(current.id)) {
+    seen.add(current.id);
+    const name = plainError(current).match(DEPENDENCY)?.[1];
+    const next = name && jobs.find(other => other.name === name || other.name.endsWith(name) || name.endsWith(other.name.replace(/^drv:/, "")));
+    if (!next) return {job: null, name, hops: seen.size};
+    current = next;
+  }
+  return {job: current === job ? null : current, name: current?.name, hops: seen.size};
+}
 const FILTERS = [["all", "all"], ["fail", "failed"], ["run", "running"], ["queued", "queued"], ["ok", "succeeded"], ["skip", "cancelled"]];
 
 const view = {
@@ -648,21 +678,92 @@ document.addEventListener("click", event => {
 addEventListener("resize", () => { if (!scopeMenu.hidden) placeScope(); });
 addEventListener("scroll", () => { if (!scopeMenu.hidden) placeScope(); }, {passive: true});
 
+/* ---------- older evaluations: paging back, and a repository's own history ---------- */
+
+view.older = {key: null, evaluations: [], offset: 0, more: true, loading: false, at: 0};
+
+function olderKey() {
+  return view.repo || "all";
+}
+
+async function loadOlder({reset = false} = {}) {
+  const key = olderKey();
+  const older = view.older;
+  if (older.loading && older.key === key) return;
+  if (reset || older.key !== key) {
+    // A repository starts at its newest evaluation; all of Circus continues after the live list.
+    // A refresh keeps showing the previous page until the new one arrives.
+    view.older = {key, evaluations: older.key === key ? older.evaluations : [], effects: older.key === key ? older.effects : {},
+      offset: view.repo ? 0 : (view.data?.evaluations.length || 0), more: true, loading: false, at: 0, replace: true};
+  }
+  const page = view.older;
+  page.loading = true;  // the caller draws the loading state; only the result re-renders
+  try {
+    const query = new URLSearchParams({offset: String(page.offset), limit: "24"});
+    if (view.repo) query.set("project", view.repo);
+    const response = await fetch(`/board/older?${query}`, {cache: "no-store"});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (view.older !== page) return;
+    if (page.replace) {
+      page.evaluations = data.evaluations;
+      page.replace = false;
+    } else {
+      const known = new Set(page.evaluations.map(row => row.id));
+      page.evaluations.push(...data.evaluations.filter(row => !known.has(row.id)));
+    }
+    page.offset += data.evaluations.length;
+    page.more = data.more;
+    page.effects = {...(page.effects || {}), ...(data.effects || {})};
+    page.error = null;
+  } catch (error) {
+    page.error = error.message;
+  }
+  page.loading = false;
+  page.at = Date.now();
+  render();
+}
+
+function shownEvaluations() {
+  const live = (view.data?.evaluations || []).filter(row => !view.repo || row.project_id === view.repo);
+  if (view.older.key !== olderKey()) return live;
+  const ids = new Set(live.map(row => row.id));
+  return [...live, ...view.older.evaluations.filter(row => !ids.has(row.id))]
+    .sort((a, b) => (b.time || 0) - (a.time || 0));
+}
+
 function renderBoard() {
-  const groups = boardGroups().filter(group => !view.repo || group.project_id === view.repo);
+  // A repository's view loads its own recent evaluations; the live list only covers the newest ones.
+  // Refresh a repository's own list every 15 s while only its first page is shown.
+  if (view.repo && view.older.key !== view.repo) loadOlder({reset: true});
+  else if (view.repo && !view.older.loading && view.older.offset <= 24 && Date.now() - view.older.at > 15000) loadOlder({reset: true});
+  const groups = groupEvaluations(shownEvaluations());
   const repo = (view.data.repos || []).find(row => row.id === view.repo);
   $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories"));
   const target = currentTarget();
-  const effects = view.data.effects || {};
+  const effects = {...(view.older.effects || {}), ...(view.data.effects || {})};
   const cards = groups.map(group => groupCard(group, effects, {target}));
-  $("#evals").replaceChildren(...(cards.length ? cards : [el("p", "empty", view.repo ? "No recent evaluations for this repository." : "No evaluations yet.")]));
+  const page = view.older.key === olderKey() ? view.older : null;
+  const loadingRepo = view.repo && page?.loading && !cards.length;
+  const more = el("div", "load-more");
+  if (page?.loading) more.append(loadingNote("Loading older evaluations…"));
+  else if (page && !page.more) more.append(el("span", "muted small", "That's all of them."));
+  else {
+    const button = el("button", "load-more-button", page?.error ? `Couldn't load (${page.error}); try again` : "Load older evaluations");
+    button.type = "button";
+    button.addEventListener("click", () => { loadOlder(); render(); });
+    more.append(button);
+  }
+  $("#evals").replaceChildren(...(cards.length ? cards
+    : [loadingRepo ? loadingNote("Loading this repository's evaluations…") : el("p", "empty", view.repo ? "No evaluations for this repository." : "No evaluations yet.")]), more);
 }
 
 function jobRow(job, evaluation, multiple, target, context = false) {
   const row = el("div", context ? "job-row with-context" : "job-row");
   if (job.id === target?.id) row.classList.add("selected");
-  const pill = el("span", "pill", STATE_LABEL[job.state]);
+  const pill = el("span", "pill", jobLabel(job));
   pill.dataset.state = job.state;
+  if (dependencyFailed(job)) pill.dataset.dependency = "true";
   const name = el("button", "job-name", job.name);
   name.type = "button";
   name.dataset.job = job.id;
@@ -729,7 +830,7 @@ function renderDetail() {
     .flatMap(evaluation => evaluation.jobs.map(job => ({job, evaluation})))
     .filter(({job}) => filter === "all" || job.state === filter)
     .filter(({job}) => !jobMatcher(view.cardFilters.get(group.key)) || jobMatcher(view.cardFilters.get(group.key))(job))
-    .sort((a, b) => order[a.job.state] - order[b.job.state] || a.job.name.localeCompare(b.job.name));
+    .sort((a, b) => order[a.job.state] - order[b.job.state] || dependencyFailed(a.job) - dependencyFailed(b.job) || a.job.name.localeCompare(b.job.name));
   for (const {job, evaluation} of rows) list.append(jobRow(job, evaluation, multiple, target));
   if (!rows.length) list.append(el("p", "empty", `No ${FILTERS.find(([key]) => key === filter)[1]} jobs.`));
 
@@ -754,6 +855,49 @@ function openBuild(entry) {
   location.hash = `#eval/${entry.evaluation.id}`;
 }
 
+// Where a worker runs, from the names Circus Extras and rworker give them.
+const SVG_NS = "http://www.w3.org/2000/svg";
+const PLATFORMS = {
+  github: {
+    title: "GitHub Actions runner",
+    view: "0 0 16 16",
+    path: "M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82a7.5 7.5 0 0 0-4 0C4.49 3.1 3.82 3.32 3.82 3.32c-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z",
+  },
+  openstack: {
+    title: "OpenStack VM (rworker)",
+    view: "0 0 16 16",
+    path: "M3 1.5h10A1.5 1.5 0 0 1 14.5 3v3.25h-3.5V5h-6v1.25H1.5V3A1.5 1.5 0 0 1 3 1.5Zm-1.5 8.25H5V11h6V9.75h3.5V13a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 13V9.75Zm3.5-2.5h6v1.5H5v-1.5Z",
+  },
+  server: {
+    title: "Long-lived build host",
+    view: "0 0 24 24",
+    stroke: true,
+    path: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  },
+};
+
+function workerPlatform(name) {
+  if (/^circus-native-(?:arm|kvm)-/.test(name)) return "github";
+  if (/^(?:circus|rworker)-/.test(name)) return "openstack";
+  return "server";
+}
+
+function platformIcon(name) {
+  const kind = workerPlatform(name);
+  const spec = PLATFORMS[kind];
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", spec.view);
+  svg.setAttribute("class", `platform platform-${kind}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", spec.title);
+  const title = document.createElementNS(SVG_NS, "title");
+  title.textContent = spec.title;
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", spec.path);
+  svg.append(title, path);
+  return svg;
+}
+
 function workerTile(worker) {
   const item = el("div", "worker-item");
   const row = el("div", "worker");
@@ -764,7 +908,9 @@ function workerTile(worker) {
     pips.append(el("i", slot < worker.jobs ? (slot < worker.max_jobs ? "on" : "on over") : null));
   }
   const name = el("span", "worker-id");
-  name.append(el("span", "worker-name", worker.name));
+  const heading = el("span", "worker-heading");
+  heading.append(platformIcon(worker.name), el("span", "worker-name", worker.name));
+  name.append(heading);
   const facts = [];
   if (worker.load != null) facts.push(`load ${worker.load.toFixed(2)}${worker.cpus ? ` / ${worker.cpus} cpu` : ""}`);
   if (worker.mem_total) facts.push(`mem ${bytes(worker.mem_used)} / ${bytes(worker.mem_total)}`);
@@ -798,7 +944,7 @@ function workerTile(worker) {
 
 function renderWorkers(workers) {
   const busy = workers.reduce((sum, worker) => sum + worker.jobs, 0);
-  const offline = worker => /offline|disconnected/i.test(worker.status) && !worker.jobs;
+  const offline = worker => worker.connected === false || (worker.connected == null && /offline|disconnected/i.test(worker.status));
   // Sorted by name only, so rows never jump around as jobs come and go.
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base", numeric: true});
   const online = workers.filter(worker => !offline(worker)).sort(byName);
@@ -951,6 +1097,7 @@ function indexJobs() {
   view.jobs.clear();
   const evaluations = [...(view.data?.evaluations || [])];
   if (view.detail?.id === view.evalId) evaluations.push(...view.detail.evaluations);
+  if (view.older.key === olderKey()) evaluations.push(...view.older.evaluations);
   for (const evaluation of evaluations) {
     for (const job of evaluation.jobs) if (!view.jobs.has(job.id)) view.jobs.set(job.id, {job, evaluation});
   }
@@ -1033,7 +1180,7 @@ function visibleGroups() {
     const jobs = (view.jobList?.state === view.jobsFilter ? view.jobList.jobs : []).map(entry => entry.job);
     return [{jobs}];
   }
-  return boardGroups().filter(group => !view.repo || group.project_id === view.repo);
+  return groupEvaluations(shownEvaluations());
 }
 
 function currentTarget() {
@@ -1069,6 +1216,40 @@ async function loadExtra(id) {
     view.extra.set(id, {id, name: "build not found", state: "skip"});
   }
   syncLog();
+}
+
+async function offerRootLog(job) {
+  const id = job.id;
+  const evaluation = view.jobs.get(job.id)?.evaluation;
+  const root = rootFailure(job, evaluation);
+  const dependency = plainError(job).match(DEPENDENCY)?.[1] || "a dependency";
+  const banner = el("div", "log-banner");
+  banner.append(el("strong", null, "This build never ran"), ` — ${dependency} failed first, so it has no log of its own.`);
+  if (!root.job) {
+    banner.append(el("br"), `The failing dependency${root.name ? ` (${root.name})` : ""} is not part of this evaluation's jobs.`);
+    logBody.prepend(banner);
+    return;
+  }
+  const chain = root.hops > 1 ? ` (${root.hops} steps down the dependency chain)` : "";
+  const shown = el("div", "log-banner-shown");
+  shown.append("Showing the log of the root cause", chain, ": ", el("code", null, root.job.name));
+  const open = el("button", "tip-action", "Open that job");
+  open.type = "button";
+  open.addEventListener("click", () => tail(root.job.id));
+  banner.append(shown, open);
+  logBody.replaceChildren(banner);
+  view.log.lines = 0;
+  $("#log-raw").href = `/builds/${root.job.id}/log`;
+  $("#log-raw").hidden = false;
+  try {
+    const response = await fetch(`/builds/${root.job.id}/log`, {cache: "no-store"});
+    if (view.log.id !== id) return;
+    const text = response.ok ? await response.text() : "The root cause's log is unavailable too.";
+    appendLines(text.replace(/\n$/, "").split("\n").slice(-MAX_LOG_LINES));
+    logBody.scrollTop = logBody.scrollHeight;
+  } catch {
+    if (view.log.id === id) appendLines(["The root cause's log is unavailable right now."]);
+  }
 }
 
 function lineClass(text) {
@@ -1169,6 +1350,7 @@ async function openLog(job) {
 // A build substituted from the cache has no log; offer the one of the build that produced it.
 async function offerProducerLog(job) {
   const id = job.id;
+  if (dependencyFailed(job)) return offerRootLog(job);
   appendLines([job.started && job.completed && job.completed - job.started < 5
     ? "No log: this build's output came straight from the cache."
     : "No log was recorded for this build."]);
@@ -1348,8 +1530,9 @@ function tipContent(target) {
     const entry = view.jobs.get(target.dataset.build);
     if (!entry) return null;
     const {job, evaluation} = entry;
-    const pill = el("span", "pill", STATE_LABEL[job.state]);
+    const pill = el("span", "pill", jobLabel(job));
     pill.dataset.state = job.state;
+    if (dependencyFailed(job)) pill.dataset.dependency = "true";
     const parts = [el("div", "tip-name", job.name), pill, row("system", job.system || "—")];
     if (evaluation.jobset) parts.push(row("jobset", evaluation.jobset));
     if (job.state === "run") parts.push(row("elapsed", human(jobDuration(job))));

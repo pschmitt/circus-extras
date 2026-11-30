@@ -164,6 +164,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.board_data())
             elif path == "/board/stream":
                 self.board_stream()
+            elif path == "/board/older":
+                query = parse_qs(url.query)
+                project = query.get("project", [None])[0]
+                if project is not None and not re.fullmatch(ID, project):
+                    self.send_error(400)
+                    return
+                data = self.board.older(self.dashboard_cookie(), int(query.get("offset", ["0"])[0] or 0),
+                                        int(query.get("limit", ["24"])[0] or 24), project)
+                runs = recent_effects(self.options.effects_directory)
+                data["effects"] = {snapshot["commit"]: snapshot["effects"] for snapshot in runs}
+                self.json(data)
             elif path == "/board/search":
                 query = parse_qs(url.query).get("q", [""])[0]
                 self.json(self.board.search(query, self.dashboard_cookie()))

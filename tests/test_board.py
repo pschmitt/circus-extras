@@ -63,7 +63,8 @@ class BoardCircus:
             rows = self.evaluations
             if "jobset_id" in params:
                 rows = [row for row in rows if row["jobset_id"] == params["jobset_id"]]
-            return {"items": rows[: params["limit"]], "total": len(rows)}
+            start = params.get("offset", 0)
+            return {"items": rows[start : start + params["limit"]], "total": len(rows)}
         if path.startswith("/builds/"):
             return next(row for rows in self.builds.values() for row in rows if row["id"] == path.rsplit("/", 1)[1])
         if path == "/builds" and "status" in params:
@@ -216,6 +217,9 @@ class BoardTests(unittest.TestCase):
         self.assertEqual((arm["status"], arm["jobs"], arm["running"][0]["job"]["id"]), ("busy", 1, "a1"))
         self.assertEqual(arm["running"][0]["evaluation"]["project"], "demo")
         self.assertEqual((x86["status"], x86["running"]), ("offline", []))
+        circus.sessions[1].update(current_jobs=3, last_seen="2026-11-24T20:09:00Z")
+        stale = board.snapshot()["workers"][1]
+        self.assertEqual((stale["status"], stale["jobs"], stale["connected"]), ("offline", 0, False))
 
 
     def test_search_finds_builds_by_job_name_with_their_evaluation(self):
@@ -228,6 +232,19 @@ class BoardTests(unittest.TestCase):
         self.assertEqual([entry["job"]["id"] for entry in found["jobs"]], ["a1"])
         self.assertEqual(found["jobs"][0]["evaluation"]["project"], "demo")
         self.assertEqual(board.search("r")["jobs"], [])
+
+
+    def test_older_pages_for_circus_and_for_one_repository(self):
+        circus = BoardCircus()
+        circus.evaluations = [evaluation(f"e{n}", time=f"2026-11-30T{10 + n:02d}:00:00Z") for n in range(5)][::-1]
+        circus.builds = {row["id"]: [] for row in circus.evaluations}
+        board = Board(circus)
+        board.snapshot()
+        page = board.older(offset=1, limit=2)
+        self.assertEqual(([row["id"] for row in page["evaluations"]], page["more"]), (["e3", "e2"], True))
+        repo = board.older(project=PROJECT, offset=3, limit=5)
+        self.assertEqual(([row["id"] for row in repo["evaluations"]], repo["more"]), (["e1", "e0"], False))
+        self.assertEqual(board.older(project="00000000-0000-0000-0000-000000000000")["evaluations"], [])
 
 
 class SignedOutCircus:

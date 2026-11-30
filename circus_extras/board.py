@@ -6,7 +6,8 @@ from threading import Lock
 from time import monotonic
 from urllib.error import HTTPError
 
-EVALUATIONS = 8
+EVALUATIONS = 24
+HISTORY_PAGE = 24
 HISTORY = 10
 MAX_JOBS = 600
 JOBSET_TTL = 300
@@ -155,7 +156,7 @@ class Board:
         summary = summarize(row, jobs)
         if summary["finished"]:
             with self.lock:
-                if len(self.finished_jobs) >= 4 * EVALUATIONS:
+                if len(self.finished_jobs) >= 8 * EVALUATIONS:
                     self.finished_jobs.pop(next(iter(self.finished_jobs)))
                 self.finished_jobs[row["id"]] = jobs
         return {
@@ -329,12 +330,16 @@ class Board:
         workers = []
         for session in sessions:
             running = assigned.get(session["machine_id"], [])
-            jobs = max(session.get("current_jobs") or 0, len(running))
+            # A disconnected session keeps the job counter it had when it vanished;
+            # only builds Circus still assigns to it count then.
+            connected = bool(session.get("connected"))
+            jobs = max(session.get("current_jobs") or 0, len(running)) if connected else len(running)
             workers.append({
                 "name": session["name"],
                 "machine_id": session["machine_id"],
                 "system": ", ".join(session.get("systems") or []) or "unknown",
-                "status": "offline" if not session.get("connected") else "busy" if jobs else "idle",
+                "status": "offline" if not connected else "busy" if jobs else "idle",
+                "connected": connected,
                 "jobs": jobs,
                 "max_jobs": session.get("max_jobs") or 0,
                 "cpus": session.get("cpu_count"),
@@ -362,6 +367,32 @@ class Board:
                 owner = {"id": row.get("evaluation_id"), "commit": "", "project": "", "jobset": ""}
             entries.append({"job": job(row), "evaluation": owner})
         return {"query": query, "jobs": entries}
+
+    def older(self, cookie=None, offset=0, limit=HISTORY_PAGE, project=None):
+        """A page of evaluations further back, for all of Circus or one project, newest first."""
+        limit = max(1, min(limit, 60))
+        offset = max(0, offset)
+        with self.lock:
+            jobsets = self.jobsets
+        if not jobsets:
+            overview = self.circus.get("/operator/overview", cookie=cookie)
+            jobsets = self.jobset_map([{"id": r["id"], "name": r["name"]} for r in overview["projects"]], cookie)
+        if project:
+            rows = []
+            for jobset_id, owner in jobsets.items():
+                if owner["project_id"] == project:
+                    rows.extend(self.page("/evaluations", cookie, offset + limit + 1, jobset_id=jobset_id))
+            rows.sort(key=lambda row: row["evaluation_time"], reverse=True)
+            page, more = rows[offset : offset + limit], len(rows) > offset + limit
+        else:
+            result = self.circus.get("/evaluations", cookie=cookie, offset=offset, limit=limit)
+            page, more = result["items"], offset + len(result["items"]) < result["total"]
+        return {
+            "offset": offset,
+            "project": project,
+            "more": more,
+            "evaluations": [self.evaluation(row, jobsets, cookie) for row in page],
+        }
 
     def log_source(self, build_id, cookie=None):
         """A build whose log covers build_id: itself, or the build that produced its cached output.
