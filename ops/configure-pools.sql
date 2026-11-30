@@ -1,0 +1,31 @@
+-- Supply a JSON repository policy array via psql -v repositories=...
+BEGIN;
+
+CREATE TEMP TABLE circus_pool_policy ON COMMIT DROP AS
+SELECT * FROM jsonb_to_recordset(:'repositories'::jsonb) AS r(
+  repository_url text,
+  native_arm boolean,
+  qemu_arm boolean,
+  arm_pull_requests boolean,
+  native_kvm boolean,
+  kvm_pull_requests boolean
+);
+
+INSERT INTO circus_extras_scheduler.repositories (
+  repository_url, native_arm, qemu_arm, arm_pull_requests, native_kvm, kvm_pull_requests
+)
+SELECT repository_url, native_arm, qemu_arm, arm_pull_requests, native_kvm, kvm_pull_requests
+FROM circus_pool_policy
+ON CONFLICT (repository_url) DO UPDATE SET
+  native_arm = excluded.native_arm, qemu_arm = excluded.qemu_arm,
+  arm_pull_requests = excluded.arm_pull_requests, native_kvm = excluded.native_kvm,
+  kvm_pull_requests = excluded.kvm_pull_requests;
+
+DELETE FROM circus_extras_scheduler.repositories r
+WHERE NOT EXISTS (SELECT FROM circus_pool_policy p WHERE p.repository_url = r.repository_url);
+
+GRANT USAGE ON SCHEMA circus_extras_scheduler TO "circus-extras-github-webhook";
+GRANT EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request(text, integer, text) TO "circus-extras-github-webhook";
+GRANT EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) TO "circus-extras-github-webhook";
+
+COMMIT;
