@@ -185,6 +185,7 @@ button.cell:hover { transform: scale(1.25); }
 
 /* log */
 .log { display: flex; flex-direction: column; background: var(--sunk); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; height: calc(100vh - var(--header) - 32px); min-height: 420px; }
+.grabber { display: none; }
 .log-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 14px; background: #111215; border-bottom: 1px solid var(--rule); }
 .log-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; cursor: default; }
 .log-title .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--queued); }
@@ -370,7 +371,11 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .chev { display: block; }
   .log[data-open="true"] .chev { transform: rotate(180deg); }
   .log[data-open="false"] .log-body, .log[data-open="false"] .log-foot { display: none; }
-  .log-body { flex: none; height: 45vh; font-size: 10.5px; }
+  .log-body { flex: none; height: 45vh; font-size: 10.5px; transition: height .2s ease; }
+  .log[data-size="tall"] .log-body { height: calc(100dvh - var(--tabbar) - 160px - env(safe-area-inset-bottom)); }
+  .grabber { display: block; flex: none; width: 36px; height: 4px; margin: 6px auto 0; border-radius: 2px; background: #3a3d44; }
+  .log { touch-action: pan-x; }
+  .log-body { touch-action: pan-y; }
   .log-foot > span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

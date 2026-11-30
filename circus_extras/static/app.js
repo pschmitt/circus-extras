@@ -1106,12 +1106,48 @@ followButton.addEventListener("click", () => {
   render();
 });
 
+// The phone log dock has three sizes: closed, open and tall.
+const DOCK = ["closed", "open", "tall"];
+
+function dockSize() {
+  return logSection.dataset.open !== "true" ? "closed" : logSection.dataset.size === "tall" ? "tall" : "open";
+}
+
+function setDock(size) {
+  logSection.dataset.open = String(size !== "closed");
+  logSection.dataset.size = size === "tall" ? "tall" : "";
+  $("#log-toggle").setAttribute("aria-expanded", String(size !== "closed"));
+}
+
 $("#log-toggle").addEventListener("click", () => {
   if (!matchMedia("(max-width: 760px)").matches) return;
-  const open = logSection.dataset.open !== "true";
-  logSection.dataset.open = String(open);
-  $("#log-toggle").setAttribute("aria-expanded", String(open));
+  setDock(dockSize() === "closed" ? "open" : "closed");
 });
+
+// Flick the dock header up to grow it and down to shrink it.
+let flick = null;
+for (const handle of [$(".log-head"), $(".grabber")]) {
+  handle.addEventListener("touchstart", event => {
+    if (event.touches.length === 1 && !event.target.closest(".follow")) {
+      flick = {y: event.touches[0].clientY, t: Date.now()};
+    }
+  }, {passive: true});
+}
+addEventListener("touchend", event => {
+  if (!flick) return;
+  const dy = event.changedTouches[0].clientY - flick.y;
+  const fast = Date.now() - flick.t < 600;
+  flick = null;
+  if (Math.abs(dy) < 24 || !fast) return;
+  const step = DOCK.indexOf(dockSize()) + (dy < 0 ? 1 : -1);
+  setDock(DOCK[Math.max(0, Math.min(DOCK.length - 1, step))]);
+  logSection.dataset.flicked = "true";  // the tap that ends a flick must not toggle again
+  setTimeout(() => delete logSection.dataset.flicked, 400);
+}, {passive: true});
+addEventListener("touchcancel", () => { flick = null; }, {passive: true});
+$("#log-toggle").addEventListener("click", event => {
+  if (logSection.dataset.flicked) event.stopImmediatePropagation();
+}, true);
 
 $("#evals").addEventListener("click", event => {
   const cell = event.target.closest("button.cell, button.job-name");
