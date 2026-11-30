@@ -352,7 +352,9 @@ function renderTotals(totals) {
   $("#totals").replaceChildren(...tiles.map(([label, value, sub, tone]) => {
     const tile = targets[label] ? link(targets[label], "stat") : el("div", "stat");
     if (tone) tile.dataset.tone = tone;
-    tile.append(el("span", null, label), el("strong", null, value), el("small", null, sub));
+    const small = el("small");
+    small.append(sub);
+    tile.append(el("span", null, label), el("strong", null, value), small);
     return tile;
   }));
 }
@@ -896,7 +898,10 @@ function workerPlatform(name) {
 }
 
 function platformIcon(name) {
-  const kind = workerPlatform(name);
+  return kindIcon(workerPlatform(name));
+}
+
+function kindIcon(kind) {
   const spec = PLATFORMS[kind];
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", spec.view);
@@ -1008,14 +1013,22 @@ function workerOffline(worker) {
   return worker.connected === false || (worker.connected == null && /offline|disconnected/i.test(worker.status));
 }
 
-// Online workers per pool, e.g. "4 GitHub · 1 OpenStack · 2 hosts": autoscaled
-// pools leave many offline workers behind, so "7/85 online" says little.
+// Online workers per pool, as platform icons with counts: autoscaled pools
+// leave many offline workers behind, so "7/85 online" says little.
 function poolSummary(workers) {
-  const names = {github: ["GitHub", "GitHub"], openstack: ["OpenStack", "OpenStack"], server: ["host", "hosts"]};
   const counts = {github: 0, openstack: 0, server: 0};
   for (const worker of workers) if (!workerOffline(worker)) counts[workerPlatform(worker.name)]++;
-  const parts = Object.entries(counts).filter(([, n]) => n).map(([kind, n]) => `${n} ${names[kind][n === 1 ? 0 : 1]}`);
-  return parts.length ? `${parts.join(" · ")} online` : "no workers online";
+  const pools = Object.entries(counts).filter(([, n]) => n);
+  if (!pools.length) return "no workers online";
+  const line = el("span", "pools");
+  line.title = pools.map(([kind, n]) => `${n} ${PLATFORMS[kind].title}`).join(", ") + " online";
+  for (const [kind, n] of pools) {
+    const pool = el("span", "pool");
+    pool.append(kindIcon(kind), String(n));
+    line.append(pool);
+  }
+  line.append("online");
+  return line;
 }
 
 function renderWorkers(workers) {
