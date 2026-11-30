@@ -51,6 +51,7 @@ h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .nav a { display: flex; align-items: center; padding: 0 10px; color: var(--faint); text-decoration: none; font-weight: 500; box-shadow: inset 0 -2px 0 transparent; }
 .nav a:hover { color: var(--ink); }
 .nav a[aria-current="page"] { color: var(--ink-strong); box-shadow: inset 0 -2px 0 var(--run); }
+.nav svg { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .live { display: flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--muted); }
 .live .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--queued); }
 .live[data-state="live"] .dot { background: var(--ok); animation: breathe 1.6s ease-in-out infinite; }
@@ -321,10 +322,17 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .wrap { padding-inline: 16px; }
   .bar { gap: 0 16px; }
   .brand { min-height: 48px; }
-  .nav { order: 3; flex-basis: 100%; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 6px; border-top: 1px solid var(--rule-soft); }
-  .nav a { padding: 10px; white-space: nowrap; }
-  html { scroll-padding-top: 110px; }
-  main { padding-block: 14px 96px; gap: 14px; }
+  /* bottom tab bar, as in a native app */
+  :root { --tabbar: 58px; }
+  .nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 14; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
+         background: var(--bar); border-top: 1px solid var(--rule); padding-bottom: env(safe-area-inset-bottom); }
+  .nav a { flex-direction: column; justify-content: center; gap: 3px; height: var(--tabbar); padding: 0; font-size: 11px; box-shadow: none; }
+  .nav a[aria-current="page"] { box-shadow: none; color: var(--ink-strong); }
+  .nav a[aria-current="page"] svg { stroke: var(--run); }
+  .nav svg { display: block; }
+  .nav a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 2px; }
+  html { scroll-padding-top: 70px; }
+  main { padding-block: 14px calc(var(--tabbar) + 96px + env(safe-area-inset-bottom)); gap: 14px; }
   .totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stat { padding: 10px 12px; border-bottom: 1px solid var(--rule-soft); }
   .stat strong { font-size: 18px; }
@@ -357,7 +365,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .repo { grid-template-columns: minmax(0, 1fr) auto auto; }
   .repo .bars { justify-content: flex-start; }
   .repo .bars { grid-column: 1 / -1; grid-row: 2; }
-  .log { position: fixed; left: 8px; right: 8px; bottom: 0; z-index: 10; height: auto; min-height: 0; border-bottom: 0; border-radius: 14px 14px 0 0; border-color: #2a2d33; box-shadow: 0 -12px 32px rgba(0, 0, 0, .45); padding-bottom: env(safe-area-inset-bottom); }
+  .log { position: fixed; left: 8px; right: 8px; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); z-index: 10; height: auto; min-height: 0; border-bottom: 0; border-radius: 14px 14px 0 0; border-color: #2a2d33; box-shadow: 0 -12px 32px rgba(0, 0, 0, .45); }
   .log-title { cursor: pointer; min-height: 40px; }
   .chev { display: block; }
   .log[data-open="true"] .chev { transform: rotate(180deg); }
