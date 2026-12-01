@@ -408,6 +408,13 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur
 .palette-section { padding: 10px 10px 4px; color: var(--faint); font-size: 0.6875rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
 .palette-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 8px; text-align: left; }
 .palette-item[aria-selected="true"] { background: rgba(76, 141, 255, .14); }
+.palette-label { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.palette-label > * { flex: none; }
+.palette-label .palette-subject { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.badges { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.75rem; }
+.badges .sha { font-size: 0.6875rem; padding: 1px 5px; }
+.badges .ref { font-size: 0.6875rem; padding: 1px 6px; }
+.badge-repo { font-weight: 600; color: var(--ink); }
 .palette-item .mark { width: 10px; height: 10px; border-radius: 3px; justify-self: center; background: var(--queued); }
 .palette-item .mark.s-ok { background: var(--ok); } .palette-item .mark.s-fail { background: var(--fail); } .palette-item .mark.s-run { background: var(--run); }
 .palette-item .mark.s-skip { background: var(--skip); } .palette-item .mark.go { background: none; border: 1.5px solid var(--muted); border-radius: 50%; }

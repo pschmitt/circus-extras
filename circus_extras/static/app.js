@@ -2857,8 +2857,35 @@ const paletteDialog = $("#palette");
 const paletteInput = $("#palette-input");
 const palette = {items: [], active: 0, remote: {query: "", jobs: []}, timer: null};
 
+// The shared labels without links, for places that are buttons themselves (search results).
+function badges(...parts) {
+  const node = el("small", "badges");
+  for (const part of parts) if (part) node.append(part);
+  return node;
+}
+
+function shaBadge(commit) {
+  return commit ? el("code", "sha", commit.slice(0, 7)) : null;
+}
+
+function repoBadge(name, url) {
+  return name ? withLogo(el("span", "badge-repo", name), name, url) : null;
+}
+
+function jobsetBadge(name) {
+  if (!name) return null;
+  const node = el("span", "jobset-ref has-icon", name);
+  node.prepend(refIcon("jobset"));
+  return node;
+}
+
+function whereBadge(group) {
+  if (group.pr) return refPill("pr", `#${group.pr}`);
+  return group.branch ? refPill("branch", group.branch) : null;
+}
+
 function labelOf(...parts) {
-  const node = el("span");
+  const node = el("span", "palette-label");
   for (const part of parts) {
     if (part == null || part === "") continue;
     node.append(typeof part === "string" ? part : part);
@@ -2880,7 +2907,8 @@ function paletteEntries(query) {
     const subject = subjectOf(group).text;
     const where = group.pr ? `PR #${group.pr}` : group.branch;
     add("Evaluations", `s-${group.counts.fail ? "fail" : group.finished ? "ok" : "run"}`,
-      labelOf(withLogo(el("span", "mono", group.project), group.project, group.repo_url), " ", subject, el("small", null, ` · ${group.commit.slice(0, 7)} · ${where || ""} · ${ago(group.time)}`)),
+      labelOf(repoBadge(group.project, group.repo_url), el("span", "palette-subject", subject),
+        badges(shaBadge(group.commit), whereBadge(group), ago(group.time))),
       `eval evaluation ${group.project} ${subject} ${group.commit} ${where || ""} ${group.evaluations.map(row => row.jobset).join(" ")}`,
       go(`#eval/${group.id}`), `${group.counts.ok}/${group.total}`);
   }
@@ -2889,7 +2917,7 @@ function paletteEntries(query) {
     add("Repositories", `s-${last?.result || "queued"}`, labelOf(withLogo(el("span", "mono", repo.name), repo.name, repo.url), el("small", null, repo.pass_rate == null ? "" : ` · ${repo.pass_rate}% pass`)),
       `repo repository project ${repo.name}`, go(`#repo/${repo.id}`), "evaluations");
     const site = forge(repo.url);
-    if (site) add("Repositories", "go", labelOf("Open ", el("span", "mono", repo.name), " on the forge"), `github forge open ${repo.name}`, () => window.open(site.base, "_blank", "noopener"), "↗");
+    if (site) add("Repositories", "go", labelOf("Open", repoBadge(repo.name, repo.url), "on the forge"), `github forge open ${repo.name}`, () => window.open(site.base, "_blank", "noopener"), "↗");
   }
   for (const worker of data.workers) {
     const busy = worker.running?.length ? ` · ${worker.running.map(entry => entry.job.name).join(", ")}` : "";
@@ -2903,7 +2931,8 @@ function paletteEntries(query) {
       if (seen.has(entry.job.id)) return;
       seen.add(entry.job.id);
       const {job, evaluation} = entry;
-      add(section, `s-${job.state}`, labelOf(el("span", "mono", job.name), el("small", null, ` · ${[evaluation.project, evaluation.commit?.slice(0, 7), evaluation.jobset].filter(Boolean).join(" · ")}`)),
+      add(section, `s-${job.state}`, labelOf(el("span", "mono", job.name),
+        badges(repoBadge(evaluation.project, evaluation.repo_url), shaBadge(evaluation.commit), jobsetBadge(evaluation.jobset))),
         `job build log ${job.name} ${evaluation.project} ${evaluation.commit} ${evaluation.jobset || ""} ${job.system} ${STATE_LABEL[job.state]}`,
         () => openBuild(entry), STATE_LABEL[job.state]);
     };
