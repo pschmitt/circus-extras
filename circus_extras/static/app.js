@@ -741,15 +741,16 @@ function buildCard(group, effects, {target, filter} = {}) {
     const first = Math.min(...group.jobs.map(job => job.started || Infinity));
     ticker(duration, Number.isFinite(first) ? first : group.time, " elapsed");
   }
-  foot.append(
-    progress,
+  // The counts sit in one right-aligned group of fixed width: every bar is as wide.
+  const stats = el("span", "eval-stats");
+  stats.append(
     countLink(group, "ok", el("strong", null, String(c.ok)), `/${group.total} ok`),
     countLink(group, "fail", `${c.fail} failed`),
     countLink(group, "run", `${c.run} running`),
     countLink(group, "queued", `${c.queued} queued`),
     duration,
-    effectChips(effects[group.commit]),
   );
+  foot.append(progress, stats, effectChips(effects[group.commit]));
   foot.querySelector('[data-state="fail"]').classList.toggle("failed", c.fail > 0);
   card.append(foot);
   return card;

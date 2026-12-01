@@ -174,8 +174,8 @@ button.cell:hover { transform: scale(1.25); }
 .cell.selected { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink-strong); }
 .s-queued.selected { box-shadow: inset 0 0 0 1.5px var(--queued), 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink-strong); }
 /* Fixed columns for the counts, so every card's progress bar has the same width. */
-.eval-foot { display: grid; grid-template-columns: minmax(120px, 1fr) 12ch 10ch 11ch 10ch 16ch; align-items: center; gap: 8px 18px; font: 0.75rem var(--mono); color: var(--muted); }
-.eval-foot > :not(.progress) { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.eval-foot { display: grid; grid-template-columns: minmax(120px, 1fr) 66ch; align-items: center; gap: 8px 18px; font: 0.75rem var(--mono); color: var(--muted); }
+.eval-stats { display: flex; justify-content: flex-end; gap: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .eval-foot > .effects { grid-column: 1 / -1; text-align: left; white-space: normal; }
 .eval-foot > .effects:empty { display: none; }
 .eval-foot strong { color: var(--ink); }
@@ -593,6 +593,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .log-max { display: none; }
   .eval-foot { display: flex; flex-wrap: wrap; gap: 8px 14px; }
   .eval-foot > .progress { flex: 1 1 100%; }
+  .eval-stats { flex-wrap: wrap; justify-content: flex-start; gap: 6px 14px; }
   .chev { display: block; }
   .log[data-open="true"] .chev { transform: rotate(180deg); }
   .log[data-open="false"] .log-body, .log[data-open="false"] .log-foot { display: none; }
