@@ -1003,14 +1003,156 @@ function shownEvaluations() {
     .sort((a, b) => (b.time || 0) - (a.time || 0));
 }
 
+/* ---------- evaluation list filter ---------- */
+
+const EVAL_SHOW = [
+  ["all", "All evaluations"],
+  ["evaluating", "Evaluating"],
+  ["building", "Building"],
+  ["finished", "Finished"],
+  ["failed", "Failed"],
+];
+
+function loadEvalFilter() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("evalFilter") || "{}");
+    return {hideSuperseded: Boolean(saved.hideSuperseded), show: EVAL_SHOW.some(([key]) => key === saved.show) ? saved.show : "all"};
+  } catch {
+    return {hideSuperseded: false, show: "all"};
+  }
+}
+
+view.listFilter = loadEvalFilter();
+
+function saveEvalFilter() {
+  try {
+    localStorage.setItem("evalFilter", JSON.stringify(view.listFilter));
+  } catch { /* the filter then lasts for this page only */ }
+}
+
+function filterActive() {
+  return view.listFilter.hideSuperseded || view.listFilter.show !== "all";
+}
+
+function superseded(group) {
+  return group.evaluations.every(row => row.superseded_by || (row.status === "cancelled" && !row.jobs.length));
+}
+
+function groupPhase(group) {
+  if (group.evaluations.some(row => row.status === "pending" || row.status === "running")) return "evaluating";
+  if (group.counts.run || group.counts.queued) return "building";
+  return "finished";
+}
+
+function failedGroup(group) {
+  return Boolean(group.counts.fail) || group.evaluations.some(row => row.status === "failed" || row.status === "timed_out" || row.error && !row.superseded_by);
+}
+
+function passesEvalFilter(group) {
+  const {hideSuperseded, show} = view.listFilter;
+  if (hideSuperseded && superseded(group)) return false;
+  if (show === "failed") return failedGroup(group);
+  if (show !== "all") return groupPhase(group) === show && !(show !== "evaluating" && superseded(group));
+  return true;
+}
+
+function filterButton() {
+  const button = el("button", "filter-button");
+  button.type = "button";
+  button.title = "Filter evaluations";
+  button.setAttribute("aria-label", "Filter evaluations");
+  button.setAttribute("aria-haspopup", "dialog");
+  button.setAttribute("aria-expanded", String(Boolean(filterMenu.isConnected && !filterMenu.hidden)));
+  if (filterActive()) button.classList.add("active");
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = FILTER_ICON;
+  button.append(icon);
+  button.addEventListener("click", event => {
+    event.stopPropagation();
+    if (filterMenu.hidden) openFilterMenu(button);
+    else filterMenu.hidden = true;
+  });
+  return button;
+}
+
+const filterMenu = el("div", "filter-menu");
+filterMenu.hidden = true;
+filterMenu.setAttribute("role", "dialog");
+filterMenu.setAttribute("aria-label", "Filter evaluations");
+document.body.append(filterMenu);
+
+function renderFilterMenu() {
+  const hide = el("label", "filter-option");
+  const box = el("input");
+  box.type = "checkbox";
+  box.checked = view.listFilter.hideSuperseded;
+  box.addEventListener("change", () => {
+    view.listFilter.hideSuperseded = box.checked;
+    saveEvalFilter();
+    render();
+  });
+  hide.append(box, "Hide superseded");
+  const heading = el("div", "filter-heading", "Show");
+  const options = EVAL_SHOW.map(([key, label]) => {
+    const option = el("label", "filter-option");
+    const radio = el("input");
+    radio.type = "radio";
+    radio.name = "eval-show";
+    radio.value = key;
+    radio.checked = view.listFilter.show === key;
+    radio.addEventListener("change", () => {
+      view.listFilter.show = key;
+      saveEvalFilter();
+      render();
+    });
+    option.append(radio, label);
+    return option;
+  });
+  const reset = el("button", "filter-reset", "Clear filters");
+  reset.type = "button";
+  reset.disabled = !filterActive();
+  reset.addEventListener("click", () => {
+    view.listFilter = {hideSuperseded: false, show: "all"};
+    saveEvalFilter();
+    renderFilterMenu();
+    render();
+  });
+  filterMenu.replaceChildren(hide, heading, ...options, reset);
+}
+
+function openFilterMenu(button) {
+  renderFilterMenu();
+  filterMenu.hidden = false;
+  const box = button.getBoundingClientRect();
+  const width = filterMenu.offsetWidth;
+  filterMenu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+  filterMenu.style.top = `${box.bottom + 6}px`;
+  button.setAttribute("aria-expanded", "true");
+  filterMenu.querySelector("input")?.focus({preventScroll: true});
+}
+
+document.addEventListener("click", event => {
+  if (!filterMenu.hidden && !filterMenu.contains(event.target) && !event.target.closest(".filter-button")) filterMenu.hidden = true;
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !filterMenu.hidden) {
+    filterMenu.hidden = true;
+    document.querySelector(".filter-button")?.focus();
+  }
+});
+addEventListener("scroll", () => { filterMenu.hidden = true; }, {passive: true});
+
 function renderBoard() {
   // A repository's view loads its own recent evaluations; the live list only covers the newest ones.
   // Refresh a repository's own list every 15 s while only its first page is shown.
   if (view.repo && view.older.key !== view.repo) loadOlder({reset: true});
   else if (view.repo && !view.older.loading && view.older.offset <= 24 && Date.now() - view.older.at > 15000) loadOlder({reset: true});
-  const groups = groupEvaluations(shownEvaluations());
+  const all = groupEvaluations(shownEvaluations());
+  const groups = all.filter(passesEvalFilter);
   const repo = (view.data.repos || []).find(row => row.id === view.repo);
-  $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories", undefined, repo));
+  $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories", undefined, repo), filterButton());
   const target = currentTarget();
   const effects = {...(view.older.effects || {}), ...(view.data.effects || {})};
   const cards = groups.map(group => groupCard(group, effects, {target}));
@@ -1025,8 +1167,20 @@ function renderBoard() {
     button.addEventListener("click", () => { loadOlder(); render(); });
     more.append(button);
   }
-  $("#evals").replaceChildren(...(cards.length ? cards
-    : [loadingRepo ? loadingNote("Loading this repository's evaluations…") : el("p", "empty", view.repo ? "No evaluations for this repository." : "No evaluations yet.")]), more);
+  let empty;
+  if (loadingRepo) empty = loadingNote("Loading this repository's evaluations…");
+  else if (all.length && filterActive()) {
+    empty = el("div", "empty");
+    const clear = el("button", "load-more-button", "Clear filters");
+    clear.type = "button";
+    clear.addEventListener("click", () => {
+      view.listFilter = {hideSuperseded: false, show: "all"};
+      saveEvalFilter();
+      render();
+    });
+    empty.append(el("p", null, `None of the ${all.length} evaluations shown match the filter.`), clear);
+  } else empty = el("p", "empty", view.repo ? "No evaluations for this repository." : "No evaluations yet.");
+  $("#evals").replaceChildren(...(cards.length ? cards : [empty]), more);
 }
 
 function jobRow(job, evaluation, multiple, target, context = false) {
@@ -1613,7 +1767,7 @@ function visibleGroups() {
     const jobs = (view.jobList?.state === view.jobsFilter ? view.jobList.jobs : []).map(entry => entry.job);
     return [{jobs}];
   }
-  return groupEvaluations(shownEvaluations());
+  return groupEvaluations(shownEvaluations()).filter(passesEvalFilter);
 }
 
 function currentTarget() {

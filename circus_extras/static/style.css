@@ -381,6 +381,20 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .scope-button:hover, .scope-button[aria-expanded="true"] { color: var(--ink-strong); border-color: #2c2f36; background: var(--panel); }
 .scope-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 .scope-button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.filter-button { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: 2px; vertical-align: middle; border: 1px solid transparent; border-radius: 8px; color: var(--muted); }
+.filter-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.filter-button:hover, .filter-button[aria-expanded="true"] { color: var(--ink-strong); border-color: #2c2f36; background: var(--panel); }
+.filter-button.active { color: var(--run); }
+.filter-button.active svg { fill: color-mix(in srgb, var(--run) 30%, transparent); }
+.filter-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 2px; min-width: 210px; padding: 8px; background: var(--panel); border: 1px solid #2c2f36; border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); font-size: 0.8125rem; }
+.filter-menu[hidden] { display: none; }
+.filter-heading { padding: 8px 8px 2px; color: var(--faint); font-size: 0.6875rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.filter-option { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--ink); cursor: pointer; }
+.filter-option:hover { background: var(--raised); }
+.filter-option input { accent-color: var(--run); margin: 0; }
+.filter-reset { margin-top: 6px; padding: 6px 8px; border-top: 1px solid var(--rule); border-radius: 0 0 6px 6px; color: var(--muted); text-align: left; }
+.filter-reset:hover:not(:disabled) { color: var(--ink-strong); }
+.filter-reset:disabled { opacity: .45; cursor: default; }
 .scope-menu { position: fixed; z-index: 25; display: flex; flex-direction: column; max-height: min(60vh, 460px); background: var(--panel); border: 1px solid #30333b; border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, .55); overflow: hidden; }
 .scope-menu[hidden] { display: none; }
 .scope-menu input { margin: 8px; padding: 8px 10px; font: 0.8125rem var(--sans); color: var(--ink); background: var(--bg); border: 1px solid #2c2f36; border-radius: 8px; outline: none; }
