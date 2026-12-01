@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import re
 from threading import Thread
-from time import sleep
+from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
@@ -686,19 +686,22 @@ def known_repositories(board, effects_directory):
 
 def warm_logos(board, forge, effects_directory):
     """Load every known repository's logo in the background, so pages do not wait for GitHub."""
+    done = {}   # slug -> when its logo was last loaded
     while True:
-        slugs = set()
-        for _ in range(60):          # the jobset list fills in after the first board snapshot
+        # The repository list fills in with the board; until then, and for repositories
+        # added later, check again shortly. Every logo is refreshed twice a day.
+        try:
             slugs = known_repositories(board, effects_directory)
-            if slugs:
-                break
-            sleep(5)
-        for slug in sorted(slugs):
+        except (OSError, ValueError):
+            slugs = set()
+        now = monotonic()
+        for slug in sorted(slug for slug in slugs if now - done.get(slug, -1e9) > 12 * 3600):
             try:
                 forge.logo(slug)
-            except (HTTPError, URLError, OSError, ValueError):
-                pass
-        sleep(6 * 3600)
+            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
+                continue
+            done[slug] = now
+        sleep(15 if not slugs else 600)
 
 
 def keep_warm(board):
