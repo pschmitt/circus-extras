@@ -123,6 +123,7 @@ a.ref:hover { background: rgba(76, 141, 255, .22); color: #d4e2ff; }
 .ref[data-kind="pr"] { background: rgba(167, 139, 250, .14); color: #c9b8ff; }
 .ref { display: inline-flex; align-items: center; gap: 4px; }
 .ref-icon { flex: none; width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ref-icon.filled { fill: currentColor; stroke: none; }
 .has-icon { display: inline-flex; align-items: center; gap: 3px; }
 .has-icon > .ref-icon { opacity: .75; }
 a.ref[data-kind="pr"]:hover { background: rgba(167, 139, 250, .24); }
