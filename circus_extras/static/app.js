@@ -515,17 +515,16 @@ async function loadDetail(id) {
 function successTile(totals, finished) {
   const skipped = totals.skipped;
   if (view.rateRan && totals.ran_rate != null) {
-    return ["Success rate", `${totals.ran_rate.toFixed(1)}%`,
-      `of ${fmt(finished - skipped)} ran, excl. ${fmt(skipped)} cancelled`, "ok"];
+    return ["Success rate", `${totals.ran_rate.toFixed(1)}%`, `of ${fmt(finished - skipped)} ran`, "ok",
+      `Without the ${fmt(skipped)} cancelled builds. Click to count them as failed.`];
   }
-  return ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`,
-    skipped ? `of ${fmt(finished)} finished, incl. ${fmt(skipped)} cancelled` : `of ${fmt(finished)} finished`, "ok"];
+  return ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`, `of ${fmt(finished)} finished`, "ok",
+    skipped ? `Including ${fmt(skipped)} cancelled builds as failed. Click to leave them out.` : ""];
 }
 
 function successToggle() {
   const tile = el("button", "stat");
   tile.type = "button";
-  tile.title = "Click to switch between counting cancelled builds as failed and ignoring them";
   tile.addEventListener("click", () => {
     view.rateRan = !view.rateRan;
     try { localStorage.setItem("rate-mode", view.rateRan ? "ran" : "all"); } catch { /* private mode */ }
@@ -546,12 +545,12 @@ function renderTotals(totals) {
     successTile(totals, finished),
   ];
   const targets = {"Total builds": "#", Failed: "#jobs/fail", Running: "#jobs/run", Queued: "#jobs/queued", Succeeded: "#jobs/ok"};
-  $("#totals").replaceChildren(...tiles.map(([label, value, sub, tone]) => {
+  $("#totals").replaceChildren(...tiles.map(([label, value, sub, tone, hint]) => {
     const tile = label === "Success rate" ? successToggle() : targets[label] ? link(targets[label], "stat") : el("div", "stat");
     if (tone) tile.dataset.tone = tone;
     const small = el("small");
     small.append(sub);
-    small.title = sub;
+    if (hint) tile.title = hint;
     tile.append(el("span", null, label), el("strong", null, value), small);
     return tile;
   }));
