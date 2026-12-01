@@ -41,6 +41,7 @@ function rootFailure(job, evaluation) {
 const FILTERS = [["all", "all"], ["fail", "failed"], ["run", "running"], ["queued", "queued"], ["ok", "succeeded"], ["skip", "cancelled"]];
 
 const view = {
+  rateRan: (() => { try { return !!localStorage.getItem("rate-ran"); } catch { return false; } })(),
   data: null,
   jobs: new Map(),        // build id -> {job, evaluation}
   runs: new Map(),        // evaluation id -> repo run (history bars)
@@ -509,6 +510,30 @@ async function loadDetail(id) {
 
 /* ---------- board rendering ---------- */
 
+// The success rate has two readings: against every finished build (cancelled and aborted ones count as
+// misses), or against the builds that really ran to a verdict. A click on the tile flips between them.
+function successTile(totals, finished) {
+  if (view.rateRan) {
+    const ran = totals.succeeded + totals.failed;
+    return ["Success rate", ran ? `${(100 * totals.succeeded / ran).toFixed(1)}%` : "—",
+      `of ${fmt(ran)} that ran`, "ok"];
+  }
+  return ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`,
+    `of ${fmt(finished)} finished`, "ok"];
+}
+
+function successToggle() {
+  const tile = el("button", "stat");
+  tile.type = "button";
+  tile.title = "Click to switch between counting cancelled builds as failed and ignoring them";
+  tile.addEventListener("click", () => {
+    view.rateRan = !view.rateRan;
+    try { localStorage.setItem("rate-ran", view.rateRan ? "1" : ""); } catch { /* private mode */ }
+    renderTotals(view.data.totals);
+  });
+  return tile;
+}
+
 function renderTotals(totals) {
   const finished = totals.total - totals.running - totals.queued;
   const tiles = [
@@ -518,11 +543,11 @@ function renderTotals(totals) {
     ["Running", fmt(totals.running), view.data?.workers_complete && view.data.workers?.length ? poolSummary(view.data.workers)
       : `${totals.workers_online}/${totals.workers_total} workers online`, "run"],
     ["Queued", fmt(totals.queued), "pending now"],
-    ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`, `of ${fmt(finished)} finished`, "ok"],
+    successTile(totals, finished),
   ];
   const targets = {"Total builds": "#", Failed: "#jobs/fail", Running: "#jobs/run", Queued: "#jobs/queued", Succeeded: "#jobs/ok"};
   $("#totals").replaceChildren(...tiles.map(([label, value, sub, tone]) => {
-    const tile = targets[label] ? link(targets[label], "stat") : el("div", "stat");
+    const tile = label === "Success rate" ? successToggle() : targets[label] ? link(targets[label], "stat") : el("div", "stat");
     if (tone) tile.dataset.tone = tone;
     const small = el("small");
     small.append(sub);
