@@ -1685,18 +1685,22 @@ $("#log-toggle").addEventListener("click", event => {
   if (logSection.dataset.flicked) event.stopImmediatePropagation();
 }, true);
 
+let lastPointer = "mouse";
+addEventListener("pointerdown", event => { lastPointer = event.pointerType; }, {capture: true, passive: true});
+
 $("#evals").addEventListener("click", event => {
   // A job row opens its log; links inside it keep their own job.
   if (event.target.closest("a") || getSelection()?.toString()) return;
   const cell = event.target.closest("button.cell, .job-row");
   if (!cell) return;
   const id = cell.dataset.build || cell.dataset.job;
-  tail(id);
-  // A click on a square also opens its card and keeps it open.
-  if (cell.matches("button.cell")) {
-    const square = document.querySelector(`[data-build="${id}"]`);
-    if (square) pinTip(square);
-  }
+  if (!cell.matches("button.cell")) return tail(id);
+  // A click on a square opens its card and keeps it open. With a mouse it also opens the log;
+  // a tap only opens the card, whose "Tail log" button opens the log.
+  const touch = lastPointer === "touch" || lastPointer === "pen";
+  if (!touch) tail(id);
+  const square = cell.isConnected ? cell : document.querySelector(`[data-build="${CSS.escape(id)}"]`);
+  if (square) pinTip(square);
 });
 
 /* ---------- hover card ---------- */
