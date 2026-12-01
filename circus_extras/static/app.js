@@ -221,6 +221,42 @@ function subjectOf(group) {
   return {text: "no commit message", missing: true};
 }
 
+function isDetail(group) {
+  return Boolean(view.evalId && group.evaluations?.some(row => row.id === view.evalId));
+}
+
+// On an evaluation's own page the card has room for the whole commit message from GitHub.
+function commitPanel(group) {
+  const slug = githubSlug(group.repo_url);
+  if (!slug || !group.commit) return null;
+  const key = `commit|${slug}|${group.commit}`;
+  let entry = forgeDetails.get(key);
+  if (!entry) {
+    loadForge(key).then(() => { if (view.evalId) render(); });
+    entry = forgeDetails.get(key);
+  }
+  const data = entry?.data;
+  if (!data) return entry?.loading ? el("div", "commit-panel muted small", "loading the commit message…") : null;
+  const panel = el("div", "commit-panel");
+  const body = data.message.split("\n").slice(1).join("\n").trim();
+  if (body) panel.append(el("div", "commit-body", body));
+  const meta = el("div", "commit-meta small muted");
+  const author = data.author;
+  meta.append(el("span", "commit-author", who(author)));
+  if (author?.date) meta.append(` committed ${when(author.date)}`);
+  if (data.verified) {
+    const pill = el("span", "pill", "verified");
+    pill.dataset.state = "ok";
+    meta.append(" ", pill);
+  }
+  if (data.additions != null) {
+    meta.append(" · ", el("span", "plus", `+${fmt(data.additions)}`), " ", el("span", "minus", `−${fmt(data.deletions)}`));
+    if (data.files != null) meta.append(` · ${data.files} file${data.files === 1 ? "" : "s"}`);
+  }
+  panel.append(meta);
+  return panel;
+}
+
 function cardHead(group) {
   const head = el("div", "eval-head");
   const left = el("span", "head-left");
@@ -228,6 +264,12 @@ function cardHead(group) {
   const subject = subjectOf(group);
   const title = link(`#eval/${group.id}`, "subject plain", subject.text);
   if (subject.missing) title.classList.add("missing");
+  const slug = githubSlug(group.repo_url);
+  if (slug && !isDetail(group)) {
+    // Hovering the subject shows the whole commit message; a click still opens the evaluation.
+    title.dataset.forge = `commit|${slug}|${group.commit}`;
+    title.dataset.tipClick = "follow";
+  }
   left.append(title);
   const right = el("span", "head-right");
   right.append(whereLink(group));
@@ -625,6 +667,11 @@ function buildCard(group, effects, {target, filter} = {}) {
     card.classList.add("logged");
   }
   card.append(cardHead(group));
+  if (isDetail(group)) {
+    card.classList.add("detail");
+    const panel = commitPanel(group);
+    if (panel) card.append(panel);
+  }
 
   // Jobsets are named in the body, above their squares, not next to the branch in the header.
   const multiple = group.evaluations.length > 1;
@@ -2195,7 +2242,8 @@ function forgeContent(key, target) {
     loadForge(key);
     entry = forgeDetails.get(key);
   }
-  const href = target.href;
+  // A label that links within the dashboard (a commit subject) gets the forge's link instead.
+  const href = target.getAttribute("href")?.startsWith("#") ? entry.data?.url || null : target.href;
   const actions = el("div", "tip-actions");
   if (href) actions.append(external(href, "tip-action", {commit: "Commit ↗", branch: "Branch ↗"}[kind] || "Pull request ↗"));
   if (kind === "commit") actions.append(copyAction("Copy SHA", id));
@@ -2517,7 +2565,7 @@ document.addEventListener("pointerdown", event => {
 document.addEventListener("click", event => {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const target = event.target.closest?.("[data-forge], [data-info]");
-  if (!target || tip.contains(target)) return;
+  if (!target || tip.contains(target) || target.dataset.tipClick === "follow") return;
   event.preventDefault();
   event.stopPropagation();
   if (view.tipPinned && view.tipTarget === tipKey(target)) hideTip();

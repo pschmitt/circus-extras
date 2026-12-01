@@ -114,6 +114,15 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 .sha { font: 600 0.8125rem var(--mono); color: var(--ink); background: var(--rule-soft); padding: 2px 7px; border-radius: 5px; text-decoration: none; }
 a.sha:hover { background: #2a2d33; color: var(--ink-strong); }
 .subject { flex: 1 1 200px; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An evaluation's own page: the subject wraps and the commit message follows in full. */
+.eval.detail .head-left { flex-basis: 100%; align-items: baseline; flex-wrap: wrap; }
+.eval.detail .subject { white-space: normal; overflow: visible; font-size: 1rem; font-weight: 600; color: var(--ink-strong); cursor: text; }
+.commit-panel { display: flex; flex-direction: column; gap: 8px; }
+.commit-body { font: 0.8125rem/1.55 var(--mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; background: var(--sunk); border: 1px solid var(--rule); border-radius: 8px; max-height: 24rem; overflow: auto; }
+.commit-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.commit-author { color: var(--ink); font-weight: 500; }
+.commit-meta .plus { color: var(--ok); }
+.commit-meta .minus { color: var(--fail-ink); }
 a.subject:hover { text-decoration: underline; color: var(--ink-strong); }
 .eval-meta { font-size: 0.75rem; color: var(--muted); }
 .repo-tag { flex: none; font-weight: 600; color: var(--ink-strong); text-decoration: none; }
