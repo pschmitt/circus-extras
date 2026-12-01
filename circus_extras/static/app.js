@@ -207,15 +207,6 @@ function repoUrl(name) {
   return (view.data?.repos || []).find(repo => repo.name === name)?.url || "";
 }
 
-function jobsetList(group) {
-  const node = el("span", "jobsets");
-  group.evaluations.map(row => row.jobset).filter(Boolean).forEach((name, index) => {
-    if (index) node.append(" · ");
-    node.append(jobsetInfo(group.project_id, name));
-  });
-  return node;
-}
-
 // Circus records a commit's subject only once an evaluation of it starts;
 // borrow it from any other evaluation of the same commit.
 function subjectOf(group) {
@@ -238,9 +229,6 @@ function cardHead(group) {
   left.append(title);
   const right = el("span", "head-right");
   right.append(whereLink(group));
-  if (group.evaluations.length > 1 || group.evaluations[0]?.jobset !== group.branch) {
-    right.append(jobsetList(group));
-  }
   right.append(commitLink(group.commit, group.repo_url), el("span", "eval-meta", ago(group.time)));
   head.append(left);
   if (group.total) head.append(cardFilter(group));
@@ -636,10 +624,15 @@ function buildCard(group, effects, {target, filter} = {}) {
   }
   card.append(cardHead(group));
 
+  // Jobsets are named in the body, above their squares, not next to the branch in the header.
   const multiple = group.evaluations.length > 1;
   for (const evaluation of group.evaluations) {
     const section = el("div", "jobset");
-    if (multiple) {
+    if (!multiple && evaluation.jobset && evaluation.jobset !== group.branch) {
+      const label = el("div", "jobset-head");
+      label.append(jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset)));
+      section.append(label);
+    } else if (multiple) {
       const label = el("div", "jobset-head");
       const c = evaluation.counts;
       label.append(
