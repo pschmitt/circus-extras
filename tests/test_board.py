@@ -101,6 +101,13 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(len(board.track_progress(row)), 2)
         self.assertIsNone(board.track_progress({"id": "never-watched", "status": "completed"}))
 
+    def test_a_build_has_a_log_only_when_it_wrote_its_own(self):
+        from circus_extras.board import has_log
+        self.assertTrue(has_log({"id": "b1", "status": "succeeded", "log_path": "/var/lib/circus/logs/b1.log"}))
+        self.assertFalse(has_log({"id": "b2", "status": "succeeded", "log_path": "/var/lib/circus/logs/b1.log"}))
+        self.assertFalse(has_log({"id": "b3", "status": "succeeded", "log_path": None}))
+        self.assertIsNone(has_log({"id": "b4", "status": "running", "log_path": None}))
+
     def test_states(self):
         self.assertEqual([state(s) for s in ("succeeded", "running", "pending", "cancelled", "dependency_failed")],
                          ["ok", "run", "queued", "skip", "fail"])

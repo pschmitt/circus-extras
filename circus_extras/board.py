@@ -69,7 +69,19 @@ def job(build):
         "completed": timestamp(build.get("completed_at")),
         "aggregate": bool(build.get("is_aggregate")),
         "error": (build.get("error_message") or "")[:300],
+        "log": has_log(build),
     }
+
+
+def has_log(build):
+    """Whether Circus serves a log for a finished build: None while it runs.
+
+    A build whose output came from another build (the same derivation) or the cache
+    points log_path at that build's log, or at nothing, and Circus answers 404.
+    """
+    if build["status"] in {"pending", "running"}:
+        return None
+    return bool(build.get("log_path")) and build["id"] in build["log_path"]
 
 
 def summarize(evaluation, jobs):

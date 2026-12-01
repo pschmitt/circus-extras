@@ -1037,10 +1037,17 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   const duration = el("span", "job-duration");
   if (job.state === "run" && job.started) ticker(duration, job.started);
   else duration.textContent = job.started ? human(jobDuration(job)) : "—";
-  const raw = link(`/builds/${job.id}/log`, "job-log", "raw ↗");
-  raw.title = "Open the full log in a new tab";
-  raw.target = "_blank";
-  raw.rel = "noopener";
+  let raw;
+  if (job.log === false) {
+    // Circus recorded no log of its own: the output came from another build or the cache.
+    raw = el("span", "job-log none", "no log");
+    raw.title = "No log was recorded: the output came from an earlier build or the cache";
+  } else {
+    raw = link(`/builds/${job.id}/log`, "job-log", "raw ↗");
+    raw.title = "Open the full log in a new tab";
+    raw.target = "_blank";
+    raw.rel = "noopener";
+  }
   if (job.state === "queued") raw.hidden = true;
   const cells = [pill, main];
   if (context) {
@@ -2537,10 +2544,12 @@ function tipContent(target) {
     const actions = el("div", "tip-actions");
     if (job.state !== "queued") {
       actions.append(action(job.state === "run" ? "Tail log" : "Show log", () => tail(job.id)));
-      const raw = link(`/builds/${job.id}/log`, "tip-action", "Raw log");
-      raw.target = "_blank";
-      raw.rel = "noopener";
-      actions.append(raw);
+      if (job.log !== false) {
+        const raw = link(`/builds/${job.id}/log`, "tip-action", "Raw log");
+        raw.target = "_blank";
+        raw.rel = "noopener";
+        actions.append(raw);
+      }
     }
     if (job.state === "queued" && view.canBump) actions.append(bumpButton("builds", [job.id], "Bump to front", "tip-action"));
     if (view.evalId !== evaluation.id) actions.append(link(`#eval/${evaluation.id}`, "tip-action", "Evaluation"));
