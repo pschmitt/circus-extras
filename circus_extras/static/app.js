@@ -2131,7 +2131,7 @@ function logMeta(job, owner) {
   if (owner) {
     const commit = commitLink(owner.commit, owner.repo_url);
     parts.push(commit, " ", repoInfo(withLogo(link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"), owner.project, owner.repo_url), owner.project_id));
-    if (owner.jobset) parts.push(" · ", jobsetInfo(owner.project_id, owner.jobset));
+    if (owner.jobset) parts.push(" · ", jobsetInfo(owner.project_id, owner.jobset, link(`#eval/${owner.id}`, "plain", owner.jobset)));
   }
   // The state is the dot's colour (and its title), not repeated here.
   const dot = $("#log-dot");
