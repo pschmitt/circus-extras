@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="circus_extras/static/favicon.svg" width="160" alt="circus-extras logo: a clown face">
+</p>
+
 <h1 align="center">circus-extras</h1>
 <p align="center">A compact dashboard and autoscaler adapter for Circus CI.</p>
 
