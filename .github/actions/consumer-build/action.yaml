@@ -23,8 +23,11 @@ inputs:
     description: Cache pin group for the plan
     required: true
   allowed-repositories-file:
-    description: JSON list of allowed GitHub producer repositories in the caller repository
-    required: true
+    description: >-
+      Deprecated and ignored. The build now only accepts a producer that is a direct
+      GitHub flake input of the consumer, under the consumer's owner.
+    required: false
+    default: ""
 outputs:
   paths:
     description: Named store paths for Niks3
@@ -42,10 +45,8 @@ runs:
         PLAN: ${{ inputs.plan }}
         FINGERPRINT: ${{ inputs.fingerprint }}
         PIN_GROUP: ${{ inputs.pin-group }}
-        ALLOWLIST: ${{ inputs.allowed-repositories-file }}
       run: |
         set -euo pipefail
-        jq -e --arg producer "$PRODUCER" 'index($producer) != null' "$ALLOWLIST" >/dev/null
         outputs="$RUNNER_TEMP/circus-consumer-output-paths"
         PYTHONPATH="$GITHUB_ACTION_PATH/../../.." python3 -m circus_extras.consumer_builds \
           --repository "$PRODUCER" --consumer "$CONSUMER" \

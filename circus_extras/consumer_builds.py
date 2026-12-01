@@ -39,6 +39,23 @@ def read_consumer_lock(repository, sha):
         return json.load(response)
 
 
+def consumer_input(lock, repository, consumer):
+    """The consumer's direct flake input that pins repository, or None.
+
+    Only repositories the consumer itself uses, hosted on GitHub under the consumer's
+    owner, may be built and published for it; this replaces a separate allow list.
+    """
+    owner = consumer.split("/", 1)[0].lower()
+    if repository.split("/", 1)[0].lower() != owner:
+        return None
+    for name, edge in sorted(lock["nodes"][lock["root"]].get("inputs", {}).items()):
+        locked = lock["nodes"][follow(lock, edge)].get("locked", {})
+        if (locked.get("type") == "github"
+                and f"{locked.get('owner', '')}/{locked.get('repo', '')}".lower() == repository.lower()):
+            return name
+    return None
+
+
 def nix_json(*args):
     return json.loads(subprocess.check_output(["nix", *args], timeout=180))
 
@@ -322,8 +339,11 @@ def verify_main_ancestor(repository, sha):
 
 def build(args):
     repository, = args.repository
-    verify_main_ancestor(repository, args.producer_revision)
     verify_main_ancestor(args.consumer, args.consumer_revision)
+    # Before any producer code is evaluated: the consumer must pin the producer.
+    if consumer_input(read_consumer_lock(args.consumer, args.consumer_revision), repository, args.consumer) is None:
+        raise ValueError(f"{repository} is not a GitHub flake input of {args.consumer}")
+    verify_main_ancestor(repository, args.producer_revision)
     for name, system, fingerprint, flake, lock, metadata in plans(
         repository, args.producer_revision, args.consumer, args.consumer_revision,
     ):

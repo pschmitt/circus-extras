@@ -72,3 +72,25 @@ class ConsumerBuildTests(unittest.TestCase):
         self.assertEqual(fingerprint(updated, "2" * 40), expected)
         updated["nodes"]["nixpkgs"]["locked"]["narHash"] = "sha256-def"
         self.assertNotEqual(fingerprint(updated, "3" * 40), expected)
+
+
+class ConsumerInputTests(unittest.TestCase):
+    LOCK = {
+        "root": "root",
+        "nodes": {
+            "root": {"inputs": {"rbw": "rbw", "nixpkgs": "nixpkgs", "via": ["rbw", "inner"]}},
+            "rbw": {"locked": {"type": "github", "owner": "pschmitt", "repo": "rbw"}, "inputs": {"inner": "inner"}},
+            "inner": {"locked": {"type": "github", "owner": "pschmitt", "repo": "nested"}},
+            "nixpkgs": {"locked": {"type": "github", "owner": "NixOS", "repo": "nixpkgs"}},
+            "tool": {"locked": {"type": "github", "owner": "pschmitt", "repo": "transitive-only"}},
+        },
+    }
+
+    def test_only_direct_inputs_of_the_consumers_owner_pass(self):
+        from circus_extras.consumer_builds import consumer_input
+        self.assertEqual(consumer_input(self.LOCK, "pschmitt/rbw", "pschmitt/nixos-config"), "rbw")
+        self.assertEqual(consumer_input(self.LOCK, "PSchmitt/RBW", "pschmitt/nixos-config"), "rbw")
+        self.assertEqual(consumer_input(self.LOCK, "pschmitt/nested", "pschmitt/nixos-config"), "via")  # a root follows
+        self.assertIsNone(consumer_input(self.LOCK, "NixOS/nixpkgs", "pschmitt/nixos-config"))   # other owner
+        self.assertIsNone(consumer_input(self.LOCK, "pschmitt/transitive-only", "pschmitt/nixos-config"))
+        self.assertIsNone(consumer_input(self.LOCK, "pschmitt/unknown", "pschmitt/nixos-config"))
