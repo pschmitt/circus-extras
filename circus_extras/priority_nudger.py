@@ -1,4 +1,11 @@
-"""Give idle x86 builders a bounded share of the upstream dispatch batch."""
+"""Give idle x86 builders, KVM agents included, a share of the upstream dispatch batch.
+
+Stock Circus fetches only about as many ready rows as there are free slots,
+ordered by priority and then by feature count. Ready ARM builds carry two pool
+features and x86 builds one, so while ARM rows fill that batch, idle x86 and
+KVM agents get nothing. A bump lifts a dependency-ready build that fits an idle
+agent above them.
+"""
 
 import argparse
 from collections import Counter
@@ -12,7 +19,6 @@ from urllib.request import Request
 from uuid import UUID
 
 from .api import Circus
-from .native_capacity import POOLS, worker_pool
 
 
 LOG = logging.getLogger(__name__)
@@ -37,7 +43,11 @@ def fits(build, worker):
     features = build.get("effective_features")
     if features is None:
         features = build["required_features"]
-    return set(features) <= set(worker["supported_features"])
+    features = set(features)
+    return (
+        features <= set(worker["supported_features"])
+        and set(worker["mandatory_features"]) <= features
+    )
 
 
 def prepare_state(state):
@@ -56,7 +66,7 @@ def build_key(build):
     return build["created_at"], build["id"]
 
 
-def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit=500):
+def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=32, scan_limit=500):
     try:
         workers = inventory.get("/admin/builders/sessions/connected")
     except URLError as error:
@@ -64,19 +74,16 @@ def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=8, scan_limit
             raise
         LOG.info("Circus API is not listening yet; retrying on the next timer tick")
         return 0
-    native_arm = [w for w in workers if worker_pool(w["name"]) == POOLS["arm"]]
-    if not native_arm:
-        return 0
     running = list(circus.builds("running", limit=10_000, complete=True))
     assignments = Counter(b.get("agent_machine_id") for b in running)
     now = time()
     clock = datetime.fromtimestamp(now, timezone.utc)
-    if any(free_slots(w, assignments, psi_threshold, clock) for w in native_arm):
-        return 0
-    slots = [
-        w for w in workers if X86 in w["systems"] and not w["mandatory_features"]
+    # Agents with mandatory features (the native KVM pool) take only builds
+    # that carry them; list them last so general builds try general slots.
+    slots = sorted((
+        w for w in workers if X86 in w["systems"]
         for _ in range(free_slots(w, assignments, psi_threshold, clock))
-    ]
+    ), key=lambda worker: bool(worker["mandatory_features"]))
     if not slots:
         return 0
 

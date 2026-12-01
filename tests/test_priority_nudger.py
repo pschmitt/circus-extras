@@ -7,11 +7,11 @@ from uuid import UUID
 from circus_extras.priority_nudger import nudge, prepare_state
 
 
-def worker(name, system, jobs, features=()):
+def worker(name, system, jobs, features=(), mandatory=(), max_jobs=2):
     return {
         "machine_id": name, "name": name, "systems": [system], "connected": True,
-        "max_jobs": 2, "current_jobs": jobs, "supported_features": list(features),
-        "mandatory_features": [],
+        "max_jobs": max_jobs, "current_jobs": jobs, "supported_features": list(features),
+        "mandatory_features": list(mandatory),
     }
 
 
@@ -64,8 +64,37 @@ class PriorityNudgerTests(TestCase):
         self.assertEqual(self.bumped, [self.api.rows[2]["id"]])
         self.assertEqual(self.run_nudger(), 0)
 
-    def test_idle_arm_does_not_trigger_steering(self):
+    def test_steers_while_arm_is_idle_or_absent(self):
         self.api.workers[0]["current_jobs"] = 1
+        self.assertEqual(self.run_nudger(), 2)
+        for row in self.api.rows[:2]:
+            row["status"] = "running"
+        self.api.workers[1]["current_jobs"] = 1
+        del self.api.workers[0]
+        self.assertEqual(self.run_nudger(), 1)
+        self.assertEqual(self.bumped[-1], self.api.rows[2]["id"])
+
+    def test_budget_follows_free_slots_beyond_eight(self):
+        self.api.workers[1]["max_jobs"] = 12
+        self.api.rows = [build(number) for number in range(1, 21)]
+        self.assertEqual(self.run_nudger(), 12)
+
+    def test_kvm_agent_takes_only_builds_with_its_mandatory_features(self):
+        kvm = ("kvm", "circus-extras-native-kvm")
+        self.api.workers[1]["current_jobs"] = 2
+        self.api.workers.append(worker(
+            "circus-native-kvm-abcdef123456", "x86_64-linux", 0,
+            ("big-parallel", "nixos-test", *kvm), kvm, max_jobs=1,
+        ))
+        smoke = build(4, features=kvm)
+        blocked = build(5, features=("kvm", "circus-extras-block-native-kvm"))
+        self.api.rows = [build(1), blocked, smoke]
+        self.assertEqual(self.run_nudger(), 1)
+        self.assertEqual(self.bumped, [smoke["id"]])
+
+    def test_general_builds_do_not_fill_general_slots_with_kvm_jobs(self):
+        kvm = ("kvm", "circus-extras-native-kvm")
+        self.api.rows = [build(1, features=kvm)]
         self.assertEqual(self.run_nudger(), 0)
 
     def test_startup_defers_when_the_api_is_not_listening(self):

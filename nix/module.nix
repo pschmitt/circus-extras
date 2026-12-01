@@ -265,7 +265,7 @@ in
     };
 
     priorityNudger = {
-      enable = lib.mkEnableOption "bounded priority steering for idle x86 builders";
+      enable = lib.mkEnableOption "bounded priority steering for idle x86 and KVM builders";
       keyFile = lib.mkOption {
         type = lib.types.str;
         description = "Circus API key with the bump-to-front role.";
@@ -361,7 +361,7 @@ in
           wantedBy = [ "timers.target" ];
           timerConfig = {
             OnBootSec = "1min";
-            OnUnitInactiveSec = "30s";
+            OnUnitInactiveSec = "10s";
             AccuracySec = "1s";
           };
         };
@@ -401,7 +401,7 @@ in
       services = lib.mkMerge [
         (lib.mkIf nudger.enable {
           circus-extras-priority-nudger = {
-            description = "Steer ready builds toward idle x86 workers";
+            description = "Steer ready builds toward idle x86 and KVM workers";
             after = [ "circus-server.service" ];
             serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
               Type = "oneshot";
