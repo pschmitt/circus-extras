@@ -1793,7 +1793,13 @@ async function loadForge(key) {
   }
   entry.loading = false;
   entry.at = Date.now();
-  if (view.tipTarget === key && view.tipElement?.isConnected) placeTip(view.tipElement);
+  if (view.tipTarget === key && !tip.hidden) {
+    const target = tipElementFor(key);
+    if (target) {
+      view.tipElement = target;
+      placeTip(target);
+    }
+  }
 }
 
 function epoch(iso) {
@@ -1902,10 +1908,24 @@ function tipKey(target) {
   return target.dataset.build || target.dataset.run || target.dataset.forge;
 }
 
+function shown(element) {
+  return element.isConnected && element.getClientRects().length > 0;
+}
+
 function tipElementFor(key) {
-  if (view.tipElement?.isConnected && tipKey(view.tipElement) === key) return view.tipElement;
+  if (view.tipElement && shown(view.tipElement) && tipKey(view.tipElement) === key) return view.tipElement;
+  // The same commit or build can appear several times, some of it in hidden views: take a
+  // visible copy, preferably the hovered one or the one nearest to where the card was anchored.
   const value = CSS.escape(key);
-  return document.querySelector(`[data-build="${value}"], [data-run="${value}"], [data-forge="${value}"]`);
+  const all = [...document.querySelectorAll(`[data-build="${value}"], [data-run="${value}"], [data-forge="${value}"]`)]
+    .filter(shown);
+  const hovered = all.find(element => element.matches(":hover"));
+  if (hovered || !view.tipAnchor) return hovered || all[0] || null;
+  const distance = element => {
+    const box = element.getBoundingClientRect();
+    return Math.hypot(box.left - view.tipAnchor.left, box.top - view.tipAnchor.top);
+  };
+  return all.sort((a, b) => distance(a) - distance(b))[0] || null;
 }
 
 function tipContent(target) {
@@ -1957,6 +1977,7 @@ function tipContent(target) {
 }
 
 function placeTip(target) {
+  if (!shown(target)) return hideTip();
   const parts = tipContent(target);
   if (!parts) return hideTip();
   tip.replaceChildren(...parts);
@@ -1970,6 +1991,7 @@ function placeTip(target) {
   tip.hidden = false;
   tip.classList.toggle("wide", Boolean(target.dataset.forge));
   const box = target.getBoundingClientRect();
+  view.tipAnchor = {left: box.left, top: box.top};
   const width = tip.offsetWidth;
   const height = tip.offsetHeight;
   let left = box.left + box.width / 2 - width / 2;
@@ -2002,6 +2024,7 @@ function hideTip() {
   tip.hidden = true;
   view.tipTarget = null;
   view.tipElement = null;
+  view.tipAnchor = null;
   view.tipHover = false;
 }
 
