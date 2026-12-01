@@ -21,6 +21,13 @@ audience. The app only proxies the listed dashboard and build routes.
 Set `effectsDirectory` and `effectsGroup` to show the publishing service's
 public status snapshots. The dashboard lists the names and states of effects.
 
+Commit and pull request labels show a hover card with the commit message,
+author, dates and diff size, or the pull request's title, state, branches
+and labels. The dashboard reads them from GitHub, only for repositories that
+Circus builds or that have publishing runs, and caches them. With
+`githubStatuses` enabled it uses that rotating GitHub App token, so private
+repositories work too; without it, it asks GitHub anonymously.
+
 For an existing Circus dashboard origin, enable `userSessions` to pass
 only the Circus session cookies to the read-only API calls. Keep
 `/login` and the identity provider callbacks routed to Circus on the same

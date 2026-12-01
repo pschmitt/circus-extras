@@ -519,12 +519,20 @@ in
           circus-extras = common // {
             description = "Circus dashboard";
             serviceConfig = serviceConfig // {
-              SupplementaryGroups = lib.optional (cfg.effectsGroup != null) cfg.effectsGroup;
+              # The rotating GitHub App token, when there is one, gives hover cards
+              # their commit and pull request details for private repositories too.
+              SupplementaryGroups =
+                lib.optional (cfg.effectsGroup != null) cfg.effectsGroup
+                ++ lib.optional statuses.enable statuses.tokenGroup;
               LoadCredential = credentials ++ lib.optional (cfg.bumpKeyFile != null) "bump:${cfg.bumpKeyFile}";
               ExecStart = command cfg.port (
                 lib.optionals (cfg.effectsDirectory != null) [
                   "--effects-directory"
                   cfg.effectsDirectory
+                ]
+                ++ lib.optionals statuses.enable [
+                  "--github-token-file"
+                  statuses.tokenFile
                 ]
                 ++ lib.optional cfg.userSessions "--user-sessions"
                 ++ lib.optional cfg.publicBadges "--public-badges"

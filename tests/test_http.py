@@ -10,6 +10,7 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from circus_extras import __main__ as main
 from circus_extras.__main__ import Handler
 from test_api import FakeCircus, build
 
@@ -155,3 +156,60 @@ class ServerTests(unittest.TestCase):
             urlopen(endpoint + "?commit=" + "c" * 40, timeout=2)
         self.addCleanup(result.exception.close)
         self.assertEqual(result.exception.code, 404)
+
+
+class EffectsAndForgeTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        directory = Path(temp.name)
+        for index, (commit, repository) in enumerate((("a" * 40, "o/one"), ("b" * 40, "o/two"), ("c" * 40, "o/one"))):
+            (directory / f"{commit}.json").write_text(json.dumps({
+                "commit": commit, "updated_at": 100 + index, "repository": repository, "branch": "main",
+                "effects": [{"name": "deploy", "state": "success"}],
+            }))
+        options = SimpleNamespace(effects_directory=str(directory), user_sessions=False, adapter_only=False,
+                                  exact_output_project=[], github_token_file=None)
+        forge = SimpleNamespace(
+            commit=lambda slug, sha: {"sha": sha, "slug": slug},
+            pull=lambda slug, number: None,
+        )
+        saved = main.FORGES.get(None)
+        main.FORGES[None] = forge
+        self.addCleanup(lambda: main.FORGES.__setitem__(None, saved) if saved else main.FORGES.pop(None, None))
+        handler = partial(Handler, circus=FakeCircus(pending=[]), worker_client=None, options=options)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+
+    def get(self, path):
+        with urlopen(self.url + path, timeout=2) as response:
+            return json.load(response)
+
+    def status(self, path):
+        with self.assertRaises(HTTPError) as result:
+            urlopen(self.url + path, timeout=2)
+        result.exception.close()
+        return result.exception.code
+
+    def test_effects_filter_by_repository(self):
+        self.assertEqual([run["commit"] for run in self.get("/effects")], ["c" * 40, "b" * 40, "a" * 40])
+        self.assertEqual([run["commit"] for run in self.get("/effects?repository=o/one")], ["c" * 40, "a" * 40])
+        self.assertEqual(len(self.get("/effects?limit=1")), 1)
+
+    def test_effect_repositories_summarize_every_run(self):
+        self.assertEqual(main.all_effects(None), [])
+        summary = main.effect_repositories([
+            {"repository": "o/one", "updated_at": 2, "effects": [{"state": "failed"}]},
+            {"repository": "o/one", "updated_at": 1, "effects": []},
+        ])
+        self.assertEqual(summary, [{"repository": "o/one", "runs": 2, "updated_at": 2, "states": ["failed"]}])
+
+    def test_commit_details_only_for_known_repositories(self):
+        self.assertEqual(self.get("/board/commit?repo=o/one&sha=" + "a" * 40), {"sha": "a" * 40, "slug": "o/one"})
+        self.assertEqual(self.status("/board/commit?repo=someone/else&sha=" + "a" * 40), 404)
+        self.assertEqual(self.status("/board/commit?repo=o/one&sha=nothex"), 400)
+        self.assertEqual(self.status("/board/pr?repo=o/one&number=x"), 400)
+        self.assertEqual(self.status("/board/pr?repo=o/one&number=5"), 404)

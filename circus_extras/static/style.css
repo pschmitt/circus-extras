@@ -506,3 +506,16 @@ dialog.palette[open]::backdrop { animation: fade-in .18s ease-out; }
   .bump-arrow, .bump-text, .tip, .scope-menu, dialog.palette, dialog.palette::backdrop { animation: none !important; }
   * { transition: none !important; }
 }
+
+/* commit and pull request cards */
+.tip.wide { max-width: min(420px, calc(100vw - 16px)); }
+.tip-title { font-weight: 600; color: var(--ink-strong); font-size: 0.8125rem; line-height: 1.35; overflow-wrap: anywhere; }
+.tip-message { white-space: pre-wrap; color: var(--ink); font: 0.75rem/1.45 var(--mono); max-height: 11em; overflow: auto; overflow-wrap: anywhere; padding: 6px 8px; background: #16181c; border-radius: 6px; }
+.tip-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.tip-pills .pill.mono { font-family: var(--mono); }
+.tip-note { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.tip-changes .plus { color: #7fdca8; } .tip-changes .minus { color: #ff9a9d; }
+.pill[data-pr="open"] { color: #7fdca8; background: rgba(70, 192, 126, .14); }
+.pill[data-pr="merged"] { color: #c9b8ff; background: rgba(167, 139, 250, .16); }
+.pill[data-pr="closed"] { color: #ff9a9d; background: rgba(229, 72, 77, .16); }
+.pill[data-pr="draft"] { color: var(--muted); }

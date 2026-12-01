@@ -19,11 +19,12 @@ class GitHub:
             url += "?" + urlencode(query)
         headers = {
             "Accept": "application/vnd.github+json",
-            "Authorization": "Bearer " + self.token_file.read_text().strip(),
             "Content-Type": "application/json",
             "X-GitHub-Api-Version": self.api_version,
             "User-Agent": "circus-extras",
         }
+        if self.token_file is not None:
+            headers["Authorization"] = "Bearer " + self.token_file.read_text().strip()
         data = json.dumps(body).encode() if body is not None else None
         with self.opener.open(Request(url, data, headers, method=method), timeout=15) as response:
             body = response.read()

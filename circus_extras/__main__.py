@@ -17,6 +17,8 @@ from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, rea
 from .badge import Badges, svg as badge_svg
 from .board import Board
 from .bump import build_to_front, evaluation_to_front, may_bump
+from .forge_meta import SHA, SLUG, ForgeMeta, github_slug
+from .github import GitHub
 from .native_capacity import worker_pool
 
 
@@ -58,15 +60,40 @@ OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/late
 SESSION_COOKIES = ("circus_user_session", "circus_session")
 STREAM_INTERVAL = 3
 WARM_INTERVAL = 20  # seconds between background refreshes of the shared board data
+EFFECT_RUNS = 10       # publishing runs on the board
+EFFECT_RUNS_MAX = 50   # publishing runs one /effects request may ask for
 BOARDS = {}
 BADGES = {}
+FORGES = {}
 
 
 def number(value):
     return value if type(value) in {int, float} else None
 
 
-def recent_effects(directory, limit=10):
+def recent_effects(directory, limit=EFFECT_RUNS, repository=None):
+    """The newest publishing runs, optionally of one repository (owner/repo)."""
+    runs = all_effects(directory)
+    if repository:
+        runs = [run for run in runs if run["repository"] == repository]
+    return runs[:limit]
+
+
+def effect_repositories(runs):
+    """Each repository with publishing runs: how many, and its newest run's time and effect states."""
+    repositories = {}
+    for run in runs:
+        if not run["repository"]:
+            continue
+        entry = repositories.setdefault(run["repository"], {
+            "repository": run["repository"], "runs": 0, "updated_at": run["updated_at"],
+            "states": [effect["state"] for effect in run["effects"]],
+        })
+        entry["runs"] += 1
+    return sorted(repositories.values(), key=lambda entry: entry["repository"].lower())
+
+
+def all_effects(directory):
     snapshots = []
     if directory is None:
         return snapshots
@@ -101,7 +128,7 @@ def recent_effects(directory, limit=10):
             })
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             continue
-    return sorted(snapshots, key=lambda record: record["updated_at"], reverse=True)[:limit]
+    return sorted(snapshots, key=lambda record: record["updated_at"], reverse=True)
 
 
 def effect_log(directory, commit, name):
@@ -132,6 +159,8 @@ class Handler(BaseHTTPRequestHandler):
         self.options = options
         self.board = BOARDS.get(id(circus)) or BOARDS.setdefault(id(circus), Board(circus))
         self.badges = BADGES.get(id(circus)) or BADGES.setdefault(id(circus), Badges(self.board))
+        token = getattr(options, "github_token_file", None)
+        self.forge = FORGES.get(token) or FORGES.setdefault(token, ForgeMeta(GitHub(token)))
         super().__init__(*args, **kwargs)
 
     def respond(self, status, content_type, body):
@@ -202,8 +231,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 data = self.board.older(self.dashboard_cookie(), int(query.get("offset", ["0"])[0] or 0),
                                         int(query.get("limit", ["24"])[0] or 24), project)
-                runs = recent_effects(self.options.effects_directory)
-                data["effects"] = {snapshot["commit"]: snapshot["effects"] for snapshot in runs}
+                commits = {row["commit"] for row in data["evaluations"]}
+                data["effects"] = {snapshot["commit"]: snapshot["effects"]
+                                   for snapshot in all_effects(self.options.effects_directory) if snapshot["commit"] in commits}
                 self.json(data)
             elif path == "/board/search":
                 query = parse_qs(url.query).get("q", [""])[0]
@@ -219,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
             elif (match := BOARD_EVALUATION.fullmatch(path)):
                 evaluations = self.board.evaluation_detail(match[1], self.dashboard_cookie())
                 commit = evaluations[0]["commit"]
-                effects = next((row["effects"] for row in recent_effects(self.options.effects_directory)
+                effects = next((row["effects"] for row in all_effects(self.options.effects_directory)
                                 if row["commit"] == commit), [])
                 self.json({"evaluations": evaluations, "effects": {commit: effects}})
             elif (match := BUILD_LOG.fullmatch(path)):
@@ -239,7 +269,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/effects":
                 if self.options.user_sessions:
                     self.circus.get("/builds", limit=1, cookie=self.dashboard_cookie())
-                self.json(recent_effects(self.options.effects_directory))
+                query = parse_qs(url.query)
+                limit = min(EFFECT_RUNS_MAX, max(1, int(query.get("limit", [str(EFFECT_RUNS)])[0] or EFFECT_RUNS)))
+                self.json(recent_effects(self.options.effects_directory, limit, query.get("repository", [None])[0]))
+            elif path in {"/board/commit", "/board/pr"}:
+                self.forge_details(path, parse_qs(url.query))
             elif (match := BUILD_LINK.fullmatch(path)):
                 self.redirect("/#build/" + match[1])
             elif (match := EVALUATION_LINK.fullmatch(path)):
@@ -295,10 +329,48 @@ class Handler(BaseHTTPRequestHandler):
 
     def board_data(self, history=True):
         data = self.board.snapshot(self.dashboard_cookie(), history=history)
-        runs = recent_effects(self.options.effects_directory)
+        everything = all_effects(self.options.effects_directory)
+        runs = everything[:EFFECT_RUNS]
         data["effects"] = {snapshot["commit"]: snapshot["effects"] for snapshot in runs}
         data["effect_runs"] = runs
+        data["effect_repos"] = effect_repositories(everything)
         return data
+
+    def known_repositories(self):
+        """GitHub repositories (owner/repo) that Circus builds or that have publishing runs."""
+        with self.board.lock:
+            urls = [row.get("repo_url") for row in self.board.jobsets.values()]
+        slugs = {github_slug(url) for url in urls}
+        slugs.update(run["repository"] for run in all_effects(self.options.effects_directory))
+        return {slug.lower() for slug in slugs if slug}
+
+    def forge_details(self, path, query):
+        """A commit's or pull request's details from GitHub, for repositories on this dashboard only."""
+        slug = query.get("repo", [""])[0]
+        if not SLUG.fullmatch(slug):
+            self.send_error(400)
+            return
+        if self.options.user_sessions:
+            self.circus.get("/builds", limit=1, cookie=self.dashboard_cookie())
+        if slug.lower() not in self.known_repositories():
+            self.send_error(404)
+            return
+        if path == "/board/commit":
+            sha = query.get("sha", [""])[0]
+            if not SHA.fullmatch(sha):
+                self.send_error(400)
+                return
+            details = self.forge.commit(slug, sha)
+        else:
+            number = query.get("number", [""])[0]
+            if not number.isdigit() or len(number) > 9:
+                self.send_error(400)
+                return
+            details = self.forge.pull(slug, int(number))
+        if details is None:
+            self.send_error(404)
+        else:
+            self.json(details)
 
     def board_stream(self):
         """Push a board snapshot whenever it changes, with keep-alive comments."""
@@ -517,6 +589,8 @@ def main():
     parser.add_argument("--bump-key-file", help="Circus key with the bump-to-front role; lets permitted users bump builds")
     parser.add_argument("--public-badges", action="store_true",
                         help="Serve /badge/<repository>.svg to anyone, read with the API key")
+    parser.add_argument("--github-token-file", type=Path,
+                        help="GitHub token for commit and pull request details in hover cards (else anonymous)")
     parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()

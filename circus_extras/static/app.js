@@ -45,6 +45,8 @@ const view = {
   jobs: new Map(),        // build id -> {job, evaluation}
   runs: new Map(),        // evaluation id -> repo run (history bars)
   repo: null,             // project id filter
+  effectsRepo: null,      // owner/repo filter of the effects page
+  effectRuns: null,       // {repo, runs, at, loading} publishing runs of the filtered repository
   evalId: null,           // evaluation detail view
   evalFilter: "all",
   jobsFilter: null,       // jobs across Circus in one state (from the totals)
@@ -106,10 +108,19 @@ function forge(repository) {
   };
 }
 
+// owner/repo of a GitHub repository, the only forge the hover cards ask for details.
+function githubSlug(repository) {
+  const base = webUrl(repository);
+  const match = base?.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)$/);
+  return match ? match[1] : null;
+}
+
 function commitLink(commit, repository) {
   const site = forge(repository);
   const node = site ? external(site.commit(commit), "sha", commit.slice(0, 7)) : el("code", "sha", commit.slice(0, 7));
-  node.title = site ? "Open the commit" : commit;
+  const slug = githubSlug(repository);
+  if (slug) node.dataset.forge = `commit|${slug}|${commit}`;
+  else node.title = site ? "Open the commit" : commit;
   return node;
 }
 
@@ -118,7 +129,11 @@ function whereLink(group) {
   const label = group.pr ? `PR #${group.pr}` : group.branch || group.evaluations?.[0]?.jobset || "";
   const href = site && (group.pr ? site.pr(group.pr) : group.branch ? site.tree(group.branch) : null);
   const node = href ? external(href, "ref", label) : el("span", "ref", label);
-  if (group.pr) node.dataset.kind = "pr";
+  if (group.pr) {
+    node.dataset.kind = "pr";
+    const slug = githubSlug(group.repo_url);
+    if (slug) node.dataset.forge = `pr|${slug}|${group.pr}`;
+  }
   return node;
 }
 
@@ -254,6 +269,7 @@ function ticker(node, since, suffix = "") {
 function readHash() {
   const [page, id, extra] = location.hash.slice(1).split("/");
   view.repo = null;
+  view.effectsRepo = page === "effects" && id && extra ? decodeURIComponent(`${id}/${extra}`) : null;
   view.evalId = null;
   view.evalFilter = "all";
   view.jobsFilter = null;
@@ -563,14 +579,24 @@ const scopeList = el("div", "scope-list");
 scopeList.setAttribute("role", "listbox");
 scopeMenu.append(scopeInput, scopeList);
 document.body.append(scopeMenu);
-const scope = {active: 0, options: []};
+const scope = {active: 0, options: [], anchor: "scope-button"};
 
-function scopeButton(label) {
+// The picker of the page shown: evaluations filter by Circus project, effects by owner/repo.
+function scopeCurrent() {
+  return currentPage() === "effects" ? view.effectsRepo : view.repo;
+}
+
+function scopeAnchor() {
+  return document.getElementById(scope.anchor);
+}
+
+function scopeButton(label, id = "scope-button") {
   const button = el("button", "scope-button");
   button.type = "button";
-  button.id = "scope-button";
+  button.id = id;
+  const open = !scopeMenu.hidden && scope.anchor === id;
   button.setAttribute("aria-haspopup", "listbox");
-  button.setAttribute("aria-expanded", String(!scopeMenu.hidden));
+  button.setAttribute("aria-expanded", String(open));
   button.append(el("span", null, label));
   const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   chevron.setAttribute("viewBox", "0 0 24 24");
@@ -579,18 +605,35 @@ function scopeButton(label) {
   button.append(chevron);
   button.addEventListener("click", event => {
     event.stopPropagation();
-    if (scopeMenu.hidden) openScope();
+    if (scopeMenu.hidden || scope.anchor !== id) openScope(id);
     else closeScope();
   });
-  if (!scopeMenu.hidden) requestAnimationFrame(placeScope);
+  if (open) requestAnimationFrame(placeScope);
   return button;
 }
 
+function effectResult(states) {
+  if (states.some(state => state === "failed")) return "fail";
+  if (states.some(state => state === "running" || state === "pending")) return "run";
+  if (states.some(state => state === "success")) return "ok";
+  return "skip";
+}
+
 function scopeOptions() {
+  const query = scopeInput.value.trim().toLowerCase();
+  if (currentPage() === "effects") {
+    const repos = view.data?.effect_repos || [];
+    const options = [{id: null, name: "All repositories", search: "all repositories", count: repos.reduce((sum, repo) => sum + repo.runs, 0)}];
+    for (const repo of repos) {
+      const [owner, name] = repo.repository.split("/");
+      options.push({id: repo.repository, name, search: repo.repository.toLowerCase(), owner,
+        result: effectResult(repo.states), time: repo.updated_at, count: repo.runs, countTitle: "publishing runs recorded"});
+    }
+    return options.filter(option => !query || option.search.includes(query));
+  }
   const counts = new Map();
   for (const group of boardGroups()) counts.set(group.project_id, (counts.get(group.project_id) || 0) + 1);
   const repos = [...(view.data?.repos || [])].sort((a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base"}));
-  const query = scopeInput.value.trim().toLowerCase();
   const options = [{id: null, name: "All repositories", result: null, count: boardGroups().length}];
   for (const repo of repos) {
     options.push({id: repo.id, name: repo.name, result: repo.runs.at(-1)?.result || "queued",
@@ -607,13 +650,13 @@ function renderScope() {
     item.type = "button";
     item.setAttribute("role", "option");
     item.setAttribute("aria-selected", String(index === scope.active));
-    if (option.id === view.repo) item.classList.add("current");
+    if (option.id === scopeCurrent()) item.classList.add("current");
     const mark = el("span", option.id ? `mark s-${option.result}` : "mark all");
     const name = el("span", "scope-name", option.name);
     const meta = el("span", "scope-meta");
-    if (option.id) meta.append([option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
+    if (option.id) meta.append([option.owner, option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
     const count = el("span", "scope-count", option.count ? String(option.count) : "");
-    count.title = "evaluations on the board";
+    count.title = option.countTitle || "evaluations on the board";
     item.append(mark, name, meta, count);
     item.addEventListener("click", () => chooseScope(index));
     item.addEventListener("mousemove", () => {
@@ -632,7 +675,7 @@ function highlightScope() {
 }
 
 function placeScope() {
-  const button = $("#scope-button");
+  const button = scopeAnchor();
   if (!button) return closeScope();
   const box = button.getBoundingClientRect();
   const width = Math.min(380, innerWidth - 16);
@@ -642,10 +685,11 @@ function placeScope() {
   button.setAttribute("aria-expanded", "true");
 }
 
-function openScope() {
+function openScope(id = "scope-button") {
   hideTip();
+  scope.anchor = id;
   scopeInput.value = "";
-  scope.active = Math.max(0, scopeOptions().findIndex(option => option.id === view.repo));
+  scope.active = Math.max(0, scopeOptions().findIndex(option => option.id === scopeCurrent()));
   renderScope();
   scopeMenu.hidden = false;
   placeScope();
@@ -655,13 +699,17 @@ function openScope() {
 
 function closeScope() {
   scopeMenu.hidden = true;
-  $("#scope-button")?.setAttribute("aria-expanded", "false");
+  scopeAnchor()?.setAttribute("aria-expanded", "false");
 }
 
 function chooseScope(index) {
   const option = scope.options[index];
   if (!option) return;
   closeScope();
+  if (currentPage() === "effects") {
+    location.hash = option.id ? `#effects/${option.id}` : "#effects";
+    return;
+  }
   if (location.hash.startsWith("#jobs") || location.hash.startsWith("#eval")) location.hash = option.id ? `#repo/${option.id}` : "#";
   else pickRepo(option.id);
 }
@@ -671,10 +719,10 @@ scopeInput.addEventListener("keydown", event => {
   if (event.key === "ArrowDown") { event.preventDefault(); scope.active = Math.min(scope.options.length - 1, scope.active + 1); highlightScope(); }
   if (event.key === "ArrowUp") { event.preventDefault(); scope.active = Math.max(0, scope.active - 1); highlightScope(); }
   if (event.key === "Enter") { event.preventDefault(); chooseScope(scope.active); }
-  if (event.key === "Escape") { event.preventDefault(); closeScope(); $("#scope-button")?.focus(); }
+  if (event.key === "Escape") { event.preventDefault(); closeScope(); scopeAnchor()?.focus(); }
 });
 document.addEventListener("click", event => {
-  if (!scopeMenu.hidden && !scopeMenu.contains(event.target) && !event.target.closest("#scope-button")) closeScope();
+  if (!scopeMenu.hidden && !scopeMenu.contains(event.target) && !event.target.closest(".scope-button")) closeScope();
 });
 addEventListener("resize", () => { if (!scopeMenu.hidden) placeScope(); });
 addEventListener("scroll", () => { if (!scopeMenu.hidden) placeScope(); }, {passive: true});
@@ -1101,7 +1149,7 @@ function effectRow(run, effect) {
     const entry = effectLogs.get(key) || {open: false, text: "", at: 0};
     entry.open = !entry.open;
     effectLogs.set(key, entry);
-    renderEffects(view.data.effect_runs);
+    renderEffects();
     if (entry.open) loadEffectLog(key, true);
   });
   row.append(pill, main, when, duration, toggle);
@@ -1122,11 +1170,47 @@ function effectRow(run, effect) {
   return wrapper;
 }
 
-function renderEffects(runs) {
+async function loadEffectRuns(repo) {
+  view.effectRuns = {repo, runs: view.effectRuns?.repo === repo ? view.effectRuns.runs : null, at: Date.now(), loading: true};
+  const entry = view.effectRuns;
+  try {
+    const query = new URLSearchParams({repository: repo, limit: "30"});
+    const response = await fetch(`/effects?${query}`, {cache: "no-store"});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    entry.runs = await response.json();
+    entry.error = null;
+  } catch (error) {
+    entry.error = error.message;
+  }
+  entry.loading = false;
+  entry.at = Date.now();
+  if (view.effectRuns === entry) renderEffects();
+}
+
+// The live board carries the newest runs of every repository; a filtered view loads more of its own.
+function shownEffectRuns() {
+  const live = view.data?.effect_runs || [];
+  const repo = view.effectsRepo;
+  if (!repo) return live;
+  const stale = view.effectRuns?.repo !== repo || (!view.effectRuns.loading && Date.now() - view.effectRuns.at > 10000);
+  if (stale) loadEffectRuns(repo);
+  const byCommit = new Map();
+  for (const run of view.effectRuns?.repo === repo ? view.effectRuns.runs || [] : []) byCommit.set(run.commit, run);
+  for (const run of live) if (run.repository === repo) byCommit.set(run.commit, run);
+  return [...byCommit.values()].sort((a, b) => b.updated_at - a.updated_at);
+}
+
+function renderEffects() {
   if (currentPage() !== "effects") return;
+  const repo = view.effectsRepo;
+  const runs = shownEffectRuns();
+  $("#effects-title").replaceChildren("Effects ", scopeButton(repo ? repo.split("/").pop() : "all repositories", "effects-scope"));
+  $("#effects-sub").textContent = repo
+    ? `publishing after successful builds · ${repo} · last ${runs.length} commit${runs.length === 1 ? "" : "s"}`
+    : "publishing after successful builds · last 10 commits";
   openPres.clear();
   for (const pre of document.querySelectorAll("pre[data-effect-log]")) openPres.set(pre.dataset.effectLog, pre);
-  const cards = (runs || []).map(run => {
+  const cards = runs.map(run => {
     const card = el("article", "effect-card");
     const group = boardGroups().find(item => item.commit === run.commit);
     const repository = group?.repo_url || (run.repository ? `https://github.com/${run.repository}` : "");
@@ -1134,7 +1218,10 @@ function renderEffects(runs) {
     const left = el("span", "head-left");
     const site = forge(repository);
     const name = group?.project || run.repository.split("/").pop() || "repository";
-    left.append(site ? external(site.base, "repo-tag", name) : el("span", "repo-tag", name));
+    // The repository tag filters this page to it, like it does on the evaluations.
+    const tag = run.repository ? link(`#effects/${run.repository}`, "repo-tag", name) : el("span", "repo-tag", name);
+    if (run.repository) tag.title = `Only ${run.repository}`;
+    left.append(tag);
     const subject = group ? subjectOf(group) : null;
     if (group) left.append(link(`#eval/${group.id}`, "subject plain", subject.text));
     const counts = {};
@@ -1150,7 +1237,10 @@ function renderEffects(runs) {
     card.append(head, list);
     return card;
   });
-  $("#effect-list").replaceChildren(...(cards.length ? cards : [el("p", "empty", "No publishing runs recorded.")]));
+  const loading = repo && view.effectRuns?.repo === repo && view.effectRuns.runs == null;
+  const empty = loading ? loadingNote("Loading this repository's publishing runs…")
+    : el("p", "empty", repo ? `No publishing runs recorded for ${repo}.` : "No publishing runs recorded.");
+  $("#effect-list").replaceChildren(...(cards.length ? cards : [empty]));
 }
 
 const PAGES = ["repos", "workers", "effects"];
@@ -1164,7 +1254,7 @@ function markNav() {
   const current = currentPage();
   const changed = document.body.dataset.page !== current;
   document.body.dataset.page = current;
-  if (changed && current === "effects" && view.data) renderEffects(view.data.effect_runs);
+  if (changed && current === "effects" && view.data) renderEffects();
   for (const anchor of document.querySelectorAll(".nav a")) {
     if (anchor.dataset.nav === current) anchor.setAttribute("aria-current", "page");
     else anchor.removeAttribute("aria-current");
@@ -1253,7 +1343,7 @@ function renderPage() {
   else if (view.jobsFilter) renderJobs();
   else renderBoard();
   renderWorkers(data.workers);
-  renderEffects(data.effect_runs);
+  renderEffects();
   markNav();
   syncLog();
   refreshTip();
@@ -1263,7 +1353,7 @@ function renderPage() {
 // Fade the content in when the view changes, not when a poll re-renders it.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function settleIn() {
-  const route = [currentPage(), view.evalId, view.jobsFilter, view.repo].join("|");
+  const route = [currentPage(), view.evalId, view.jobsFilter, view.repo, view.effectsRepo].join("|");
   const changed = view.route !== undefined && view.route !== route;
   view.route = route;
   if (!changed || calm.matches) return;
@@ -1684,7 +1774,142 @@ async function loadPermissions() {
   } catch { /* bumping stays hidden */ }
 }
 
+/* ---------- commit and pull request cards ---------- */
+
+const forgeDetails = new Map();   // "commit|owner/repo|sha" or "pr|owner/repo|n" -> {loading, data, error}
+
+async function loadForge(key) {
+  const [kind, slug, id] = key.split("|");
+  const entry = {loading: true};
+  forgeDetails.set(key, entry);
+  try {
+    const query = new URLSearchParams(kind === "commit" ? {repo: slug, sha: id} : {repo: slug, number: id});
+    const response = await fetch(`/board/${kind}?${query}`, {cache: "no-store"});
+    if (!response.ok) throw new Error(response.status === 404 ? "not found on GitHub" : `HTTP ${response.status}`);
+    entry.data = await response.json();
+  } catch (error) {
+    entry.error = error.message;
+    setTimeout(() => { if (forgeDetails.get(key) === entry) forgeDetails.delete(key); }, 30000);
+  }
+  entry.loading = false;
+  entry.at = Date.now();
+  if (view.tipTarget === key && view.tipElement?.isConnected) placeTip(view.tipElement);
+}
+
+function epoch(iso) {
+  const value = Date.parse(iso || "");
+  return Number.isNaN(value) ? null : value / 1000;
+}
+
+function when(iso) {
+  const time = epoch(iso);
+  return time ? `${ago(time)} · ${clock(time)}` : "—";
+}
+
+function who(person) {
+  if (!person) return "—";
+  return person.login && person.login !== person.name ? `${person.name} (@${person.login})` : person.name || "—";
+}
+
+function changes(data) {
+  if (data.additions == null && data.deletions == null) return null;
+  const node = el("b", "tip-changes");
+  node.append(el("span", "plus", `+${fmt(data.additions)}`), " ", el("span", "minus", `−${fmt(data.deletions)}`));
+  if (data.files != null) node.append(` · ${data.files} file${data.files === 1 ? "" : "s"}`);
+  const line = el("div", "tip-row");
+  line.append(el("span", null, "changes"), node);
+  return line;
+}
+
+function copyAction(label, text) {
+  const button = action(label, async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Couldn't copy";
+    }
+    setTimeout(() => { button.textContent = label; }, 1500);
+  });
+  return button;
+}
+
+function forgeContent(key, target) {
+  const [kind, slug, id] = key.split("|");
+  let entry = forgeDetails.get(key);
+  if (!entry) {
+    loadForge(key);
+    entry = forgeDetails.get(key);
+  }
+  const href = target.href;
+  const actions = el("div", "tip-actions");
+  if (href) actions.append(external(href, "tip-action", kind === "commit" ? "Commit ↗" : "Pull request ↗"));
+  if (kind === "commit") actions.append(copyAction("Copy SHA", id));
+  const data = entry.data;
+  if (!data) {
+    const title = el("div", "tip-name", kind === "commit" ? `${slug} · ${id.slice(0, 7)}` : `${slug} #${id}`);
+    const note = el("div", "tip-note", entry.loading ? "loading details from GitHub…" : `no details: ${entry.error}`);
+    if (entry.loading) note.prepend(el("span", "spinner"));
+    return [title, note, actions];
+  }
+  if (kind === "commit") {
+    const [subject, ...rest] = data.message.split("\n");
+    const body = rest.join("\n").trim();
+    const parts = [el("div", "tip-title", subject || "(no commit message)")];
+    if (body) parts.push(el("div", "tip-message", body));
+    const pills = el("div", "tip-pills");
+    pills.append(el("span", "pill mono", data.sha.slice(0, 12)));
+    if (data.verified) {
+      const verified = el("span", "pill", "verified");
+      verified.dataset.state = "ok";
+      verified.title = "GitHub verified the signature";
+      pills.append(verified);
+    }
+    if (data.parents > 1) pills.append(el("span", "pill", "merge commit"));
+    parts.push(pills, row("author", who(data.author)), row("authored", when(data.author.date)));
+    if (data.committer) parts.push(row("committer", who(data.committer)), row("committed", when(data.committer.date)));
+    const diff = changes(data);
+    if (diff) parts.push(diff);
+    parts.push(row("repository", slug), actions);
+    return parts;
+  }
+  const state = data.draft && data.state === "open" ? "draft" : data.state;
+  const pill = el("span", "pill", state);
+  pill.dataset.pr = state;
+  const head = el("div", "tip-pills");
+  head.append(pill, el("span", "pill mono", `#${data.number}`));
+  const parts = [el("div", "tip-title", data.title), head,
+    row("author", who(data.author)), row("branch", `${data.head} → ${data.base}`), row("opened", when(data.created_at))];
+  if (data.merged_at) parts.push(row("merged", when(data.merged_at)));
+  else if (data.closed_at) parts.push(row("closed", when(data.closed_at)));
+  else parts.push(row("updated", when(data.updated_at)));
+  if (data.commits != null) parts.push(row("commits", String(data.commits)));
+  const diff = changes(data);
+  if (diff) parts.push(diff);
+  if (data.comments) parts.push(row("comments", String(data.comments)));
+  if (data.labels.length) {
+    const labels = el("div", "tip-pills");
+    labels.append(...data.labels.map(name => el("span", "pill", name)));
+    parts.push(labels);
+  }
+  const body = plainText(data.body).replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (body) parts.push(el("div", "tip-message", body.length > 400 ? `${body.slice(0, 400)}…` : body));
+  parts.push(row("repository", slug), actions);
+  return parts;
+}
+
+function tipKey(target) {
+  return target.dataset.build || target.dataset.run || target.dataset.forge;
+}
+
+function tipElementFor(key) {
+  if (view.tipElement?.isConnected && tipKey(view.tipElement) === key) return view.tipElement;
+  const value = CSS.escape(key);
+  return document.querySelector(`[data-build="${value}"], [data-run="${value}"], [data-forge="${value}"]`);
+}
+
 function tipContent(target) {
+  if (target.dataset.forge) return forgeContent(target.dataset.forge, target);
   if (target.dataset.build) {
     const entry = view.jobs.get(target.dataset.build);
     if (!entry) return null;
@@ -1743,6 +1968,7 @@ function placeTip(target) {
     tip.prepend(close);
   }
   tip.hidden = false;
+  tip.classList.toggle("wide", Boolean(target.dataset.forge));
   const box = target.getBoundingClientRect();
   const width = tip.offsetWidth;
   const height = tip.offsetHeight;
@@ -1763,7 +1989,8 @@ function pinTip(target) {
 
 function showTip(target) {
   clearTimeout(hideTimer);
-  view.tipTarget = target.dataset.build || target.dataset.run;
+  view.tipTarget = tipKey(target);
+  view.tipElement = target;
   placeTip(target);
 }
 
@@ -1774,6 +2001,7 @@ function hideTip() {
   tip.classList.remove("pinned");
   tip.hidden = true;
   view.tipTarget = null;
+  view.tipElement = null;
   view.tipHover = false;
 }
 
@@ -1785,21 +2013,23 @@ function hideSoon() {
 
 function refreshTip() {
   if (!view.tipTarget || (view.tipHover && !view.tipPinned) || (view.tipPinned && tip.contains(document.activeElement))) return;
-  const key = view.tipTarget;
-  const target = document.querySelector(`[data-build="${key}"], [data-run="${key}"]`);
-  if (target) placeTip(target);
+  const target = tipElementFor(view.tipTarget);
+  if (target) {
+    view.tipElement = target;
+    placeTip(target);
+  }
   else hideTip();
 }
 
 function tipFor(event) {
-  return event.target.closest?.("[data-build], [data-run]");
+  return event.target.closest?.("[data-build], [data-run], [data-forge]");
 }
 
 document.addEventListener("pointerover", event => {
   if (event.pointerType === "touch" || view.tipHover || view.tipPinned) return;
   const target = tipFor(event);
   if (!target) return;
-  const key = target.dataset.build || target.dataset.run;
+  const key = tipKey(target);
   if (!tip.hidden && view.tipTarget === key) {
     clearTimeout(hideTimer);
     return;
@@ -1807,7 +2037,7 @@ document.addEventListener("pointerover", event => {
   clearTimeout(showTimer);
   showTimer = setTimeout(() => {
     // A live refresh may have replaced the square meanwhile: look it up again.
-    const current = document.querySelector(`[data-build="${key}"], [data-run="${key}"]`);
+    const current = target.isConnected ? target : tipElementFor(key);
     if (current?.matches(":hover")) showTip(current);
   }, tip.hidden ? SHOW_DELAY : SWITCH_DELAY);
 });
