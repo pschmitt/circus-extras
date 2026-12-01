@@ -432,6 +432,11 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur
 .tip-row { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); }
 .tip-row b { font: 500 0.75rem var(--mono); color: var(--ink); text-align: right; }
 .tip-where { display: inline-flex; align-items: center; gap: 8px; }
+.tip-where.wrap { flex-wrap: wrap; justify-content: flex-end; gap: 4px 6px; }
+.tip-row .ref { font-size: 0.6875rem; }
+.pill.verified { cursor: help; }
+/* The commit pill in small print (log header, repository rows, hover cards). */
+.repo-sub .sha, #log-meta .sha, .tip-row .sha, .tip-pills .sha, .tip-name .sha { font-size: 0.6875rem; padding: 1px 5px; }
 .tip-repo-name { font: 600 0.8125rem var(--sans); color: var(--ink-strong); }
 .pill { align-self: flex-start; font: 600 0.6875rem var(--mono); padding: 1px 8px; border-radius: 999px; background: var(--rule-soft); color: var(--muted); white-space: nowrap; }
 .pill[data-state="ok"] { color: #7fdca8; background: rgba(70, 192, 126, .14); }

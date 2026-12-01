@@ -244,11 +244,7 @@ function commitPanel(group) {
   const author = data.author;
   meta.append(el("span", "commit-author", who(author)));
   if (author?.date) meta.append(` committed ${when(author.date)}`);
-  if (data.verified) {
-    const pill = el("span", "pill", "verified");
-    pill.dataset.state = "ok";
-    meta.append(" ", pill);
-  }
+  if (data.verified) meta.append(" ", verifiedPill());
   if (data.additions != null) {
     meta.append(" · ", el("span", "plus", `+${fmt(data.additions)}`), " ", el("span", "minus", `−${fmt(data.deletions)}`));
     if (data.files != null) meta.append(` · ${data.files} file${data.files === 1 ? "" : "s"}`);
@@ -576,7 +572,6 @@ function renderRepos(repos) {
     const sub = el("span", "repo-sub");
     if (last) {
       const commit = commitLink(last.commit, repo.url);
-      commit.className = "plain mono";
       sub.append(commit, " ", link(`#eval/${last.id}`, "plain", STATE_LABEL[last.result] || last.result), ` · ${ago(last.time)}`);
     }
     if (site) {
@@ -1088,7 +1083,7 @@ function renderDetail() {
   if (view.detail?.id === view.evalId && !view.data.evaluations.some(row => row.id === view.evalId)) loadDetail(view.evalId);
   const filter = view.evalFilter;
   const effects = view.detail?.id === view.evalId ? view.detail.effects : view.data.effects || {};
-  $("#evals-title").replaceChildren("Evaluation ", el("span", "muted", `· ${group.commit.slice(0, 7)} · `),
+  $("#evals-title").replaceChildren("Evaluation ", el("span", "muted", "· "), commitLink(group.commit, group.repo_url), el("span", "muted", " · "),
     withLogo(link(`#repo/${group.project_id}`, "title-repo", group.project), group.project, group.repo_url));
   const target = currentTarget();
   const card = groupCard(group, effects, {target, filter});
@@ -1459,7 +1454,7 @@ function renderEffects() {
     left.append(el("span", "effect-summary", Object.entries(counts).map(([state, count]) => `${count} ${EFFECT_LABEL[state] || state}`).join(" · ")));
     const right = el("span", "head-right");
     if (run.dry_run) right.append(el("span", "pill", "dry run"));
-    if (run.branch) right.append(site ? external(site.tree(run.branch), "ref", run.branch) : el("span", "ref", run.branch));
+    if (run.branch) right.append(whereLink({repo_url: repository, branch: run.branch}));
     right.append(commitLink(run.commit, repository), el("span", "eval-meta", ago(run.updated_at)));
     head.append(left, right);
     const list = el("div", "effect-list");
@@ -1880,7 +1875,6 @@ function logMeta(job, owner) {
   const parts = [];
   if (owner) {
     const commit = commitLink(owner.commit, owner.repo_url);
-    commit.className = "plain mono";
     parts.push(commit, " ", repoInfo(withLogo(link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"), owner.project, owner.repo_url), owner.project_id));
     if (owner.jobset) parts.push(" · ", jobsetInfo(owner.project_id, owner.jobset));
   }
@@ -1916,7 +1910,6 @@ function syncAll(group) {
   $("#log-job").disabled = jobs.length === 0;
   const meta = [];
   const commit = commitLink(group.commit, group.repo_url);
-  commit.className = "plain mono";
   meta.push(commit, " ", repoInfo(withLogo(link(`#eval/${group.id}`, "plain", group.project || "evaluation"), group.project, group.repo_url), group.project_id),
     ` · ${jobs.length} build${jobs.length === 1 ? "" : "s"}`);
   for (const state of ["run", "fail", "queued"]) if (counts[state]) meta.push(` · ${counts[state]} ${STATE_LABEL[state]}`);
@@ -2018,7 +2011,6 @@ function syncTimeline(group) {
   $("#log-job-name").textContent = "evaluation";
   $("#log-job").disabled = true;
   const commit = commitLink(group.commit, group.repo_url);
-  commit.className = "plain mono";
   $("#log-meta").replaceChildren(commit, " ",
     repoInfo(withLogo(link(`#eval/${group.id}`, "plain", group.project || "evaluation"), group.project, group.repo_url), group.project_id),
     ` · ${rows.some(evaluating) ? "evaluating" : rows.some(row => row.status === "failed" || row.error) ? "failed" : "evaluated"}`);
@@ -2379,13 +2371,13 @@ function forgeContent(key, target) {
   }
   if (kind === "branch") {
     const pills = el("div", "tip-pills");
-    pills.append(el("span", "pill mono", data.name));
+    pills.append(refPill("branch", data.name));
     if (data.protected) pills.append(el("span", "pill", "protected"));
     const parts = [pills];
     if (data.sha) {
       const head = el("div", "tip-title", data.subject || "(no commit message)");
       parts.push(el("div", "tip-note", "latest commit"), head,
-        row("commit", data.sha.slice(0, 12) + (data.verified ? " · verified" : "")),
+        row("commit", shaLabel(data.sha, `https://github.com/${slug}`, data.verified)),
         row("author", who(data.author)), row("committed", when(data.author.date)));
     }
     for (const pull of data.pulls) {
@@ -2394,7 +2386,7 @@ function forgeContent(key, target) {
       parts.push(row("open PR", site ? external(site.pr(pull.number), "plain", label) : label));
     }
     if (data.sha) actions.append(copyAction("Copy SHA", data.sha));
-    parts.push(row("repository", slug), actions);
+    parts.push(row("repository", repoLabel(slug)), actions);
     return parts;
   }
   if (kind === "commit") {
@@ -2403,28 +2395,25 @@ function forgeContent(key, target) {
     const parts = [el("div", "tip-title", subject || "(no commit message)")];
     if (body) parts.push(el("div", "tip-message", body));
     const pills = el("div", "tip-pills");
-    pills.append(el("span", "pill mono", data.sha.slice(0, 12)));
-    if (data.verified) {
-      const verified = el("span", "pill", "verified");
-      verified.dataset.state = "ok";
-      verified.title = "GitHub verified the signature";
-      pills.append(verified);
-    }
+    pills.append(shaLabel(data.sha, `https://github.com/${slug}`));
+    if (data.verified) pills.append(verifiedPill());
     if (data.parents > 1) pills.append(el("span", "pill", "merge commit"));
     parts.push(pills, row("author", who(data.author)), row("authored", when(data.author.date)));
     if (data.committer) parts.push(row("committer", who(data.committer)), row("committed", when(data.committer.date)));
     const diff = changes(data);
     if (diff) parts.push(diff);
-    parts.push(row("repository", slug), actions);
+    parts.push(row("repository", repoLabel(slug)), actions);
     return parts;
   }
   const state = data.draft && data.state === "open" ? "draft" : data.state;
   const pill = el("span", "pill", state);
   pill.dataset.pr = state;
   const head = el("div", "tip-pills");
-  head.append(pill, el("span", "pill mono", `#${data.number}`));
+  head.append(pill, refPill("pr", `#${data.number}`));
+  const branches = el("span", "tip-where wrap");
+  branches.append(refPill("branch", data.head), "→", refPill("branch", data.base));
   const parts = [el("div", "tip-title", data.title), head,
-    row("author", who(data.author)), row("branch", `${data.head} → ${data.base}`), row("opened", when(data.created_at))];
+    row("author", who(data.author)), row("branch", branches), row("opened", when(data.created_at))];
   if (data.merged_at) parts.push(row("merged", when(data.merged_at)));
   else if (data.closed_at) parts.push(row("closed", when(data.closed_at)));
   else parts.push(row("updated", when(data.updated_at)));
@@ -2439,7 +2428,7 @@ function forgeContent(key, target) {
   }
   const body = plainText(data.body).replace(/<!--[\s\S]*?-->/g, "").trim();
   if (body) parts.push(el("div", "tip-message", body.length > 400 ? `${body.slice(0, 400)}…` : body));
-  parts.push(row("repository", slug), actions);
+  parts.push(row("repository", repoLabel(slug)), actions);
   return parts;
 }
 
@@ -2460,7 +2449,7 @@ function infoContent(key, target) {
   if (kind === "jobset") {
     const jobset = jobsets.find(entry => entry.jobset === name);
     const pills = el("div", "tip-pills");
-    pills.append(el("span", "pill mono", name));
+    pills.append(plainLabel(jobsetInfo(projectId, name)));
     if (jobset?.state) {
       const state = el("span", "pill", jobset.state);
       if (jobset.state === "enabled") state.dataset.state = "ok";
@@ -2491,7 +2480,7 @@ function infoContent(key, target) {
     const pill = el("span", "pill", STATE_LABEL[last.result] || last.result);
     pill.dataset.state = last.result;
     const pills = el("div", "tip-pills");
-    pills.append(pill, el("span", "pill mono", last.commit.slice(0, 7)));
+    pills.append(pill, shaLabel(last.commit, repo?.url || ""));
     parts.push(pills, row("last run", `${ago(last.time)}${last.duration != null ? ` · ${human(last.duration)}` : ""}`));
   }
   if (repo?.pass_rate != null) parts.push(row("pass rate", `${repo.pass_rate}% of the last ${runs.filter(run => run.result === "ok" || run.result === "fail").length}`));
@@ -2506,6 +2495,36 @@ function infoContent(key, target) {
   if (site) actions.append(external(site.base, "tip-action", "Repository ↗"));
   parts.push(actions);
   return parts;
+}
+
+// A commit as its short-SHA pill (a link to the forge), inside a hover card without one of its own.
+function shaLabel(sha, repoUrl, verified = false) {
+  const node = plainLabel(commitLink(sha, repoUrl));
+  if (!verified) return node;
+  const box = el("span", "tip-where");
+  box.append(node, verifiedPill());
+  return box;
+}
+
+// GitHub's "Verified" badge: the commit is signed and the signature checks out.
+function verifiedPill() {
+  const pill = el("span", "pill verified", "verified");
+  pill.dataset.state = "ok";
+  pill.title = "Signed commit: GitHub checked its signature (GPG, SSH or S/MIME) against a key "
+    + "registered to the committer's GitHub account, and the commit was not changed after signing.";
+  return pill;
+}
+
+// Branch and pull request labels as they look on the cards, without hover cards of their own.
+function refPill(kind, label) {
+  const node = el("span", "ref", label);
+  if (kind === "pr") node.dataset.kind = "pr";
+  node.prepend(refIcon(kind));
+  return node;
+}
+
+function repoLabel(slug) {
+  return withLogo(el("span", "tip-repo-name", slug), slug.split("/").pop(), `https://github.com/${slug}`);
 }
 
 // A label shown inside a hover card keeps its look but gets no hover card of its own.
@@ -2586,7 +2605,9 @@ function tipContent(target) {
     actions.append(link(`#eval/${run.id}`, "tip-action", "Open evaluation"));
     const site = forge(run.repo_url);
     if (site) actions.append(external(site.commit(run.commit), "tip-action", "Commit ↗"));
-    return [el("div", "tip-name", `${run.repo} · ${run.commit.slice(0, 7)}`), pill,
+    const title = el("div", "tip-name tip-where");
+    title.append(withLogo(el("span", "tip-repo-name", run.repo), run.repo, run.repo_url), shaLabel(run.commit, run.repo_url));
+    return [title, pill,
       row("duration", run.duration == null ? "—" : human(run.duration)), row("evaluated", clock(run.time)),
       ...(run.jobsets > 1 ? [row("jobsets", String(run.jobsets))] : []), actions];
   }
