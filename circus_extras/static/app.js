@@ -146,7 +146,7 @@ function refIcon(kind) {
 function whereLink(group) {
   const site = forge(group.repo_url);
   const jobset = !group.pr && !group.branch;
-  const label = group.pr ? `PR #${group.pr}` : group.branch || group.evaluations?.[0]?.jobset || "";
+  const label = group.pr ? `#${group.pr}` : group.branch || group.evaluations?.[0]?.jobset || "";
   const href = site && (group.pr ? site.pr(group.pr) : group.branch ? site.tree(group.branch) : null);
   const node = href ? external(href, "ref", label) : el("span", "ref", label);
   node.prepend(refIcon(group.pr ? "pr" : jobset ? "jobset" : "branch"));
