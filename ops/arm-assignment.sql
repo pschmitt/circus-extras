@@ -148,20 +148,22 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- Interval and manual (operator) evaluations of the jobset's own branch carry
-  -- no source_scope; they count as branch builds as long as no PR is attached.
+  -- Manual (operator) evaluations of the jobset's own branch carry no
+  -- source_scope; they count as branch builds as long as no PR is attached.
+  -- Interval evaluations stay blocked: Circus builds them with --rebuild, which
+  -- fails on ephemeral agents and puts them into failure backoff.
   SELECT r.native_arm AND (
            (e.source_scope = 'branch:' || j.branch OR
-            e.source_scope IS NULL AND e.trigger_kind IN ('interval', 'manual')) AND
+            e.source_scope IS NULL AND e.trigger_kind = 'manual') AND
            e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL
            OR r.arm_pull_requests AND approved.number IS NOT NULL
          ),
          r.qemu_arm AND (e.source_scope = 'branch:' || j.branch OR
-            e.source_scope IS NULL AND e.trigger_kind IN ('interval', 'manual')) AND
+            e.source_scope IS NULL AND e.trigger_kind = 'manual') AND
          e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL,
          r.native_kvm AND (
            (e.source_scope = 'branch:' || j.branch OR
-            e.source_scope IS NULL AND e.trigger_kind IN ('interval', 'manual')) AND
+            e.source_scope IS NULL AND e.trigger_kind = 'manual') AND
            e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL
            OR r.kvm_pull_requests AND approved.number IS NOT NULL
          )
