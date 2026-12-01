@@ -12,8 +12,9 @@ EVALUATIONS = 24
 HISTORY_PAGE = 24
 HISTORY = 10
 # Evaluations read per jobset to find HISTORY real runs: a busy repository's newest ones
-# are mostly superseded pushes, which are dropped before their summaries are fetched.
-HISTORY_SCAN = 60
+# are mostly pushes cancelled before they ran, which are dropped before their summaries
+# are fetched. (Circus marks finished evaluations superseded too; those count.)
+HISTORY_SCAN = 150
 MAX_JOBS = 600
 JOBSET_TTL = 300
 HISTORY_TTL = 60
@@ -322,7 +323,7 @@ class Board:
                 real = [
                     row for row in rows
                     if row.get("pr_number") is None and not row.get("hidden")
-                    and not row.get("superseded_by") and row.get("status") != "cancelled"
+                    and row.get("status") != "cancelled"
                 ]
                 # Newest first: only the runs that can be shown get a summary.
                 real.sort(key=lambda row: row["evaluation_time"], reverse=True)
