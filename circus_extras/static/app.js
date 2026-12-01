@@ -2508,6 +2508,13 @@ function infoContent(key, target) {
   return parts;
 }
 
+// A label shown inside a hover card keeps its look but gets no hover card of its own.
+function plainLabel(node) {
+  delete node.dataset.forge;
+  delete node.dataset.info;
+  return node;
+}
+
 function tipKey(target) {
   return target.dataset.build || target.dataset.run || target.dataset.forge || target.dataset.info;
 }
@@ -2543,11 +2550,14 @@ function tipContent(target) {
     pill.dataset.state = job.state;
     if (dependencyFailed(job)) pill.dataset.dependency = "true";
     const parts = [el("div", "tip-name", job.name), pill, row("system", job.system || "—")];
-    if (evaluation.jobset) parts.push(row("jobset", evaluation.jobset));
+    if (evaluation.jobset) parts.push(row("jobset", plainLabel(jobsetInfo(evaluation.project_id, evaluation.jobset))));
     if (job.state === "run") parts.push(row("elapsed", human(jobDuration(job))));
     else if (job.started) parts.push(row("duration", human(jobDuration(job))));
     if (job.started) parts.push(row("started", clock(job.started)));
-    parts.push(row("commit", `${evaluation.commit.slice(0, 7)} · ${evaluation.project}`));
+    const where = el("span", "tip-where");
+    where.append(plainLabel(commitLink(evaluation.commit, evaluation.repo_url)), " ",
+      withLogo(el("span", "tip-repo-name", evaluation.project), evaluation.project, evaluation.repo_url));
+    parts.push(row("commit", where));
     if (job.error) parts.push(el("div", "tip-error", plainText(job.error).slice(0, 400)));
     const actions = el("div", "tip-actions");
     if (job.state !== "queued") {
