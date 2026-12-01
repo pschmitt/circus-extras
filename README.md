@@ -5,6 +5,10 @@
 <h1 align="center">circus-extras</h1>
 <p align="center">A compact dashboard and autoscaler adapter for Circus CI.</p>
 
+<p align="center">
+  <a href="https://build.brkn.lol/badge/circus-extras"><img src="https://build.brkn.lol/badge/circus-extras.svg" alt="circus"></a>
+</p>
+
 ## Features
 
 - **Build dashboard** shows each recent evaluation as a grid of its jobs
