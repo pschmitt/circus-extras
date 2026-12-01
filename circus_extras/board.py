@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import os
 import re
 from threading import Lock
 from time import monotonic, time
@@ -73,15 +74,24 @@ def job(build):
     }
 
 
-def has_log(build):
-    """Whether Circus serves a log for a finished build: None while it runs.
+LOGS_DIR = None   # Circus's build log directory, when the dashboard may read it
 
-    A build whose output came from another build (the same derivation) or the cache
-    points log_path at that build's log, or at nothing, and Circus answers 404.
+
+def has_log(build):
+    """Whether the dashboard can show a log for a finished build: None while it runs.
+
+    A build whose output came from another build (the same derivation) points log_path at
+    that build's log, which Circus stops serving once that build is pruned; the dashboard
+    reads the file itself when it may (LOGS_DIR). Without a log_path there is none here.
     """
     if build["status"] in {"pending", "running"}:
         return None
-    return bool(build.get("log_path")) and build["id"] in build["log_path"]
+    path = build.get("log_path")
+    if not path:
+        return False
+    if build["id"] in path:
+        return True
+    return bool(LOGS_DIR) and os.path.dirname(path) == str(LOGS_DIR).rstrip("/") and os.access(path, os.R_OK)
 
 
 def summarize(evaluation, jobs):

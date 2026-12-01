@@ -122,6 +122,23 @@ in
       default = null;
       description = "Supplementary group that can read the effect summaries.";
     };
+    circusLogs = {
+      directory = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/circus/logs";
+        description = "Circus's build log directory, read for builds that reused another build's log.";
+      };
+      group = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "circus-logs";
+        description = ''
+          Group that can read the build logs. A build whose output an earlier build produced
+          points at that build's log, which Circus stops serving once the earlier build is
+          pruned; with this group the dashboard serves the file itself.
+        '';
+      };
+    };
     userSessions = lib.mkEnableOption "dashboard authentication with existing Circus browser sessions";
     publicBadges = lib.mkOption {
       type = lib.types.bool;
@@ -574,6 +591,7 @@ in
               # their commit and pull request details for private repositories too.
               SupplementaryGroups =
                 lib.optional (cfg.effectsGroup != null) cfg.effectsGroup
+                ++ lib.optional (cfg.circusLogs.group != null) cfg.circusLogs.group
                 ++ lib.optional statuses.enable statuses.tokenGroup;
               LoadCredential = credentials ++ lib.optional (cfg.bumpKeyFile != null) "bump:${cfg.bumpKeyFile}";
               ExecStart = command cfg.port (
@@ -584,6 +602,10 @@ in
                 ++ lib.optionals statuses.enable [
                   "--github-token-file"
                   statuses.tokenFile
+                ]
+                ++ lib.optionals (cfg.circusLogs.group != null) [
+                  "--circus-logs-dir"
+                  cfg.circusLogs.directory
                 ]
                 # Build logs niks3 pushed with outputs built elsewhere.
                 ++ lib.optionals cache.enable [

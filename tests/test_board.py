@@ -105,6 +105,16 @@ class BoardTests(unittest.TestCase):
         from circus_extras.board import has_log
         self.assertTrue(has_log({"id": "b1", "status": "succeeded", "log_path": "/var/lib/circus/logs/b1.log"}))
         self.assertFalse(has_log({"id": "b2", "status": "succeeded", "log_path": "/var/lib/circus/logs/b1.log"}))
+        from tempfile import TemporaryDirectory
+        from circus_extras import board as board_module
+        with TemporaryDirectory() as directory:
+            (Path(directory) / "b1.log").write_text("built\n")
+            board_module.LOGS_DIR = directory
+            try:
+                self.assertTrue(has_log({"id": "b2", "status": "succeeded", "log_path": f"{directory}/b1.log"}))
+                self.assertFalse(has_log({"id": "b2", "status": "succeeded", "log_path": f"{directory}/gone.log"}))
+            finally:
+                board_module.LOGS_DIR = None
         self.assertFalse(has_log({"id": "b3", "status": "succeeded", "log_path": None}))
         self.assertIsNone(has_log({"id": "b4", "status": "running", "log_path": None}))
 

@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
 from .badge import Badges, svg as badge_svg
+from . import board as board_module
 from .board import Board
 from .bump import build_to_front, evaluation_to_front, may_bump
 from .forge_meta import BRANCH, SHA, SLUG, ForgeMeta, github_slug
@@ -67,6 +68,25 @@ def decompress_log(body):
         import gzip
         return gzip.decompress(body)
     return body
+
+
+def reused_log(build, directory):
+    """The contents of a build's log_path inside Circus's log directory, or None."""
+    path = build.get("log_path")
+    if not directory or not path:
+        return None
+    try:
+        root = Path(directory).resolve()
+        file = Path(path).resolve()
+        if file.parent != root or not file.is_file():
+            return None
+        with file.open("rb") as handle:
+            body = handle.read(CACHE_LOG_LIMIT + 1)
+    except OSError:
+        return None
+    if len(body) > CACHE_LOG_LIMIT:
+        body = body[-CACHE_LOG_LIMIT:]
+    return decompress_log(body)
 
 
 def cache_log(drv_path, caches, opener=None):
@@ -511,6 +531,13 @@ class Handler(BaseHTTPRequestHandler):
         if build.get("status") == "running":
             self.respond(200, "text/plain; charset=utf-8", self.live_log(build_id, cookie))
             return
+        # A reused output points at the log of the build that produced it, which Circus
+        # stops serving once that build is pruned; the file itself is still there.
+        reused = reused_log(build, getattr(self.options, "circus_logs_dir", None))
+        if reused is not None:
+            header = b"# log of the earlier build of this derivation: Circus reused its output\n"
+            self.respond(200, "text/plain; charset=utf-8", header + reused)
+            return
         source = self.board.log_source(build_id, cookie)
         if source and source["id"] != build_id:
             self.redirect(f"/builds/{source['id']}/log")
@@ -678,11 +705,14 @@ def main():
                         help="Serve /badge/<repository>.svg to anyone, read with the API key")
     parser.add_argument("--github-token-file", type=Path,
                         help="GitHub token for commit and pull request details in hover cards (else anonymous)")
+    parser.add_argument("--circus-logs-dir", type=Path,
+                        help="Circus's build log directory, read for builds whose log Circus no longer serves")
     parser.add_argument("--nix-cache-url", action="append",
                         help="Binary cache (HTTP) to look up build logs in when Circus has none; repeatable")
     parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()
+    board_module.LOGS_DIR = options.circus_logs_dir
     if options.autoscaler_key_file and not options.worker_key_file:
         parser.error("--autoscaler-key-file requires --worker-key-file")
     if options.adapter_only and not options.autoscaler_key_file:

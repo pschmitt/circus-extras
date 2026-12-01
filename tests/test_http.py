@@ -255,3 +255,14 @@ class CacheLogTests(unittest.TestCase):
         self.assertEqual(cache_log(drv, ["http://first", "http://second"], opener), ("http://second", b"from second\n"))
         self.assertEqual(opener.urls, ["http://first/log/" + "a" * 32 + "-hello.drv", "http://second/log/" + "a" * 32 + "-hello.drv"])
         self.assertIsNone(cache_log("/etc/passwd", ["http://first"], opener))
+
+    def test_reused_log_is_read_only_inside_the_log_directory(self):
+        from tempfile import TemporaryDirectory
+        from circus_extras.__main__ import reused_log
+        with TemporaryDirectory() as directory, TemporaryDirectory() as elsewhere:
+            (Path(directory) / "b1.log").write_text("built\n")
+            (Path(elsewhere) / "secret").write_text("no\n")
+            self.assertEqual(reused_log({"log_path": f"{directory}/b1.log"}, directory), b"built\n")
+            self.assertIsNone(reused_log({"log_path": f"{elsewhere}/secret"}, directory))
+            self.assertIsNone(reused_log({"log_path": f"{directory}/../{Path(elsewhere).name}/secret"}, directory))
+            self.assertIsNone(reused_log({"log_path": f"{directory}/b1.log"}, None))
