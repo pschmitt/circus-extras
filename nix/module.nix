@@ -585,6 +585,11 @@ in
                   "--github-token-file"
                   statuses.tokenFile
                 ]
+                # Build logs niks3 pushed with outputs built elsewhere.
+                ++ lib.optionals cache.enable [
+                  "--nix-cache-url"
+                  "http://127.0.0.1:${toString cache.port}"
+                ]
                 ++ lib.optional cfg.userSessions "--user-sessions"
                 ++ lib.optional cfg.publicBadges "--public-badges"
                 ++ lib.optionals (cfg.bumpKeyFile != null) [

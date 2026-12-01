@@ -232,7 +232,7 @@ button.cell:hover { transform: scale(1.25); }
 .job-meta { font: 0.75rem var(--mono); color: var(--faint); }
 .job-duration { font: 0.75rem var(--mono); color: var(--muted); text-align: right; }
 .job-log { font-size: 0.75rem; text-align: right; white-space: nowrap; }
-.job-log.none { color: var(--faint); font-style: italic; cursor: help; }
+.job-log.none { color: var(--faint); font-style: italic; }
 
 /* log */
 .log { display: flex; flex-direction: column; background: var(--sunk); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; height: calc(100vh - var(--header) - 32px); min-height: 420px; }

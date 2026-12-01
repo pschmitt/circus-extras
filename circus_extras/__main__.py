@@ -48,6 +48,51 @@ LOG_SOURCE = re.compile(rf"/board/builds/({ID})/log-source")
 BUILD_LOG = re.compile(rf"/builds/({ID})/log")
 LIVE_LOG_IDLE = 2        # seconds of silence that end a snapshot of a live log
 LIVE_LOG_LIMIT = 8 * 1024 * 1024
+CACHE_LOG_LIMIT = 32 * 1024 * 1024
+DRV_PATH = re.compile(r"/nix/store/([0-9a-z]{32}-[A-Za-z0-9+._?=-]{1,200}\.drv)")
+
+
+def decompress_log(body):
+    """A build log as a binary cache stores it (zstd, bzip2, xz, gzip or plain) as text bytes."""
+    if body.startswith(b"\x28\xb5\x2f\xfd"):
+        from compression import zstd
+        return zstd.decompress(body)
+    if body.startswith(b"BZh"):
+        import bz2
+        return bz2.decompress(body)
+    if body.startswith(b"\xfd7zXZ\x00"):
+        import lzma
+        return lzma.decompress(body)
+    if body.startswith(b"\x1f\x8b"):
+        import gzip
+        return gzip.decompress(body)
+    return body
+
+
+def cache_log(drv_path, caches, opener=None):
+    """(cache URL, log text) of a derivation's build log in the first binary cache that has it."""
+    match = DRV_PATH.fullmatch(drv_path or "")
+    if not match:
+        return None
+    from urllib.request import Request, build_opener
+    opener = opener or build_opener()
+    for cache in caches:
+        request = Request(f"{cache}/log/{match[1]}", headers={"User-Agent": "circus-extras"})
+        try:
+            with opener.open(request, timeout=10) as response:
+                body = response.read(CACHE_LOG_LIMIT + 1)
+        except HTTPError as error:
+            error.close()
+            continue
+        except (URLError, OSError):
+            continue
+        if not body or len(body) > CACHE_LOG_LIMIT:
+            continue
+        try:
+            return cache, decompress_log(body)
+        except (OSError, ValueError, EOFError, ImportError):
+            continue
+    return None
 BUMP_ROUTE = re.compile(rf"/board/(builds|evaluations)/({ID})/bump")
 BOARD_JOBS = re.compile(r"/board/jobs/(run|queued|fail|ok)")
 EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za-z0-9_.+-]{0,120})/log")
@@ -469,6 +514,15 @@ class Handler(BaseHTTPRequestHandler):
         source = self.board.log_source(build_id, cookie)
         if source and source["id"] != build_id:
             self.redirect(f"/builds/{source['id']}/log")
+            return
+        # The output came from another machine: niks3 keeps its build log in the binary cache.
+        caches = [*(getattr(self.options, "nix_cache_url", None) or []), "https://cache.nixos.org"]
+        found = cache_log(build.get("drv_path"), caches)
+        if found:
+            cache, text = found
+            where = "the private binary cache" if cache != "https://cache.nixos.org" else "cache.nixos.org"
+            header = f"# build log from {where}: the build ran on another machine\n".encode()
+            self.respond(200, "text/plain; charset=utf-8", header + text)
         else:
             self.respond(404, "text/plain; charset=utf-8", b"No log was recorded for this build.\n")
 
@@ -624,6 +678,8 @@ def main():
                         help="Serve /badge/<repository>.svg to anyone, read with the API key")
     parser.add_argument("--github-token-file", type=Path,
                         help="GitHub token for commit and pull request details in hover cards (else anonymous)")
+    parser.add_argument("--nix-cache-url", action="append",
+                        help="Binary cache (HTTP) to look up build logs in when Circus has none; repeatable")
     parser.add_argument("--adapter-only", action="store_true", help="Serve only the private autoscaler routes")
     parser.add_argument("--port", default=8900, type=int)
     options = parser.parse_args()

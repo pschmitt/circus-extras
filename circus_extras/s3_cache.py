@@ -9,6 +9,8 @@ import shutil
 
 CACHE_KEY = re.compile(
     r"nix-cache-info|[0-9a-z]{32}\.narinfo|nar/[0-9a-z]+\.nar(?:\.(?:zst|xz|bz2|gz|lz4|br))?"
+    # Build logs niks3 uploads next to the outputs, read by the dashboard.
+    r"|log/[0-9a-z]{32}-[A-Za-z0-9+._?=-]{1,200}\.drv"
 )
 
 

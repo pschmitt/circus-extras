@@ -228,3 +228,30 @@ class EffectsAndForgeTests(unittest.TestCase):
         self.assertEqual(self.get("/board/branch?repo=o/one&name=feature/x"), {"name": "feature/x"})
         for bad in ("a..b", "/lead", "trail/", "sp%20ace", ""):
             self.assertEqual(self.status(f"/board/branch?repo=o/one&name={bad}"), 400, bad)
+
+
+class CacheLogTests(unittest.TestCase):
+    def test_logs_are_decompressed_and_the_first_cache_wins(self):
+        import bz2
+        from compression import zstd
+        from io import BytesIO as Body
+        from circus_extras.__main__ import cache_log, decompress_log
+        self.assertEqual(decompress_log(zstd.compress(b"built\n")), b"built\n")
+        self.assertEqual(decompress_log(bz2.compress(b"built\n")), b"built\n")
+        self.assertEqual(decompress_log(b"plain\n"), b"plain\n")
+
+        class Opener:
+            def __init__(self):
+                self.urls = []
+
+            def open(self, request, timeout):
+                self.urls.append(request.full_url)
+                if request.full_url.startswith("http://first"):
+                    raise HTTPError(request.full_url, 404, "missing", {}, Body())
+                return Body(zstd.compress(b"from second\n"))
+
+        opener = Opener()
+        drv = "/nix/store/" + "a" * 32 + "-hello.drv"
+        self.assertEqual(cache_log(drv, ["http://first", "http://second"], opener), ("http://second", b"from second\n"))
+        self.assertEqual(opener.urls, ["http://first/log/" + "a" * 32 + "-hello.drv", "http://second/log/" + "a" * 32 + "-hello.drv"])
+        self.assertIsNone(cache_log("/etc/passwd", ["http://first"], opener))
