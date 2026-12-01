@@ -482,6 +482,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .repo-sub { white-space: normal; }
   .worker-grid { gap: 8px; padding: 8px; }
   .repo { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .repo-ident { align-items: flex-start; }  /* the subtitle wraps; the logo stays level with the name */
   .repo .bars { justify-content: flex-start; }
   .repo .bars { grid-column: 1 / -1; grid-row: 2; }
   .log { position: fixed; left: 8px; right: 8px; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); z-index: 10; height: auto; min-height: 0; border-bottom: 0; border-radius: 14px 14px 0 0; border-color: #2a2d33; box-shadow: 0 -12px 32px rgba(0, 0, 0, .45); }
