@@ -96,6 +96,7 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 
 /* evaluation card */
 .eval { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.eval.logged { border-color: color-mix(in srgb, var(--run) 55%, var(--rule)); box-shadow: inset 3px 0 0 var(--run); }
 .eval-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
 .head-left { display: flex; align-items: baseline; gap: 10px; flex: 1 1 320px; min-width: 0; }
 .head-right { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 6px 10px; flex: none; }
@@ -218,6 +219,14 @@ button.cell:hover { transform: scale(1.25); }
 .log-names { min-width: 0; display: flex; flex-direction: column; }
 .log-names > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #log-job { font-size: 0.75rem; font-weight: 500; }
+.log-pick { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; align-self: flex-start; padding: 1px 4px; margin: -1px -4px; border-radius: 5px; color: inherit; cursor: pointer; }
+.log-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-pick svg { flex: none; width: 13px; height: 13px; fill: none; stroke: var(--muted); stroke-width: 2; }
+.log-pick:hover, .log-pick[aria-expanded="true"] { background: rgba(255, 255, 255, .06); }
+.log-pick:disabled { cursor: default; background: none; }
+.log-pick:disabled svg { display: none; }
+.log-body .log-waiting { color: var(--muted); }
+.log-body .log-prefix { font-weight: 600; }
 .chev { display: none; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; transition: transform .2s; }
 .log-body { flex: 1; min-height: 0; margin: 0; padding: 12px 14px; overflow: auto; font: 0.7188rem/1.6 var(--mono); color: #b8bac2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-body .l-err { color: var(--fail-ink); }

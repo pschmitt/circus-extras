@@ -10,7 +10,7 @@ class FakeGitHub:
         self.answers = answers
         self.calls = []
 
-    def request(self, repo, path):
+    def request(self, repo, path, **query):
         self.calls.append((repo, path))
         answer = self.answers[path]
         if isinstance(answer, int):
@@ -80,3 +80,17 @@ class ForgeMetaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BranchTests(unittest.TestCase):
+    def test_branch_head_and_open_pull_requests(self):
+        github = FakeGitHub({
+            "branches/feature%2Fx": {"name": "feature/x", "protected": True, "commit": COMMIT,
+                                     "_links": {"html": "https://github.com/o/r/tree/feature/x"}},
+            "pulls": [{"number": 7, "title": "Add x", "draft": False}],
+        })
+        branch = ForgeMeta(github).branch("o/r", "feature/x")
+        self.assertEqual(branch["subject"], "Subject line")
+        self.assertTrue(branch["protected"])
+        self.assertTrue(branch["verified"])
+        self.assertEqual(branch["pulls"], [{"number": 7, "title": "Add x", "draft": False}])

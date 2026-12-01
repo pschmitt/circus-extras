@@ -129,11 +129,31 @@ function whereLink(group) {
   const label = group.pr ? `PR #${group.pr}` : group.branch || group.evaluations?.[0]?.jobset || "";
   const href = site && (group.pr ? site.pr(group.pr) : group.branch ? site.tree(group.branch) : null);
   const node = href ? external(href, "ref", label) : el("span", "ref", label);
+  const slug = githubSlug(group.repo_url);
   if (group.pr) {
     node.dataset.kind = "pr";
-    const slug = githubSlug(group.repo_url);
     if (slug) node.dataset.forge = `pr|${slug}|${group.pr}`;
-  }
+  } else if (group.branch && slug) node.dataset.forge = `branch|${slug}|${group.branch}`;
+  return node;
+}
+
+// Hover cards from the board's own data: a repository (Circus project) or one of its jobsets.
+function repoInfo(node, projectId) {
+  if (projectId) node.dataset.info = `repo|${projectId}`;
+  return node;
+}
+
+function jobsetInfo(projectId, name, node = el("span", "jobset-ref", name)) {
+  if (projectId && name) node.dataset.info = `jobset|${projectId}|${name}`;
+  return node;
+}
+
+function jobsetList(group) {
+  const node = el("span", "jobsets");
+  group.evaluations.map(row => row.jobset).filter(Boolean).forEach((name, index) => {
+    if (index) node.append(" · ");
+    node.append(jobsetInfo(group.project_id, name));
+  });
   return node;
 }
 
@@ -152,7 +172,7 @@ function subjectOf(group) {
 function cardHead(group) {
   const head = el("div", "eval-head");
   const left = el("span", "head-left");
-  if (group.project_id) left.append(link(`#repo/${group.project_id}`, "repo-tag", group.project));
+  if (group.project_id) left.append(repoInfo(link(`#repo/${group.project_id}`, "repo-tag", group.project), group.project_id));
   const subject = subjectOf(group);
   const title = link(`#eval/${group.id}`, "subject plain", subject.text);
   if (subject.missing) title.classList.add("missing");
@@ -160,7 +180,7 @@ function cardHead(group) {
   const right = el("span", "head-right");
   right.append(whereLink(group));
   if (group.evaluations.length > 1 || group.evaluations[0]?.jobset !== group.branch) {
-    right.append(el("span", "jobsets", group.evaluations.map(row => row.jobset).filter(Boolean).join(" · ")));
+    right.append(jobsetList(group));
   }
   right.append(commitLink(group.commit, group.repo_url), el("span", "eval-meta", ago(group.time)));
   head.append(left);
@@ -503,6 +523,9 @@ function groupCard(group, effects, {target, filter} = {}) {
     return card;
   }
   const card = el("article", "eval");
+  if (group.key && group.key === loggedGroupKey(target)) {
+    card.classList.add("logged");
+  }
   card.append(cardHead(group));
 
   const multiple = group.evaluations.length > 1;
@@ -512,7 +535,7 @@ function groupCard(group, effects, {target, filter} = {}) {
       const label = el("div", "jobset-head");
       const c = evaluation.counts;
       label.append(
-        link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset || "jobset"),
+        jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset || "jobset")),
         el("span", "jobset-counts", !evaluation.jobs.length ? "no jobs"
           : `${c.ok}/${evaluation.jobs.length} ok${c.fail ? ` · ${c.fail} failed` : ""}${c.run ? ` · ${c.run} running` : ""}${c.queued ? ` · ${c.queued} queued` : ""}`),
       );
@@ -583,7 +606,18 @@ const scope = {active: 0, options: [], anchor: "scope-button"};
 
 // The picker of the page shown: evaluations filter by Circus project, effects by owner/repo.
 function scopeCurrent() {
+  if (scope.anchor === "log-job") return view.log.id;
   return currentPage() === "effects" ? view.effectsRepo : view.repo;
+}
+
+// The builds of the evaluation (all its jobsets) that the log shows.
+function logSiblings() {
+  const id = view.log.id;
+  if (!id) return [];
+  if (id.startsWith("all:")) return followedGroup()?.jobs || [];
+  const evaluation = view.jobs.get(id)?.evaluation;
+  const group = [...visibleGroups(), ...boardGroups(), detailGroup()].find(entry => entry?.jobs?.some(job => job.id === id));
+  return group?.jobs || evaluation?.jobs || [];
 }
 
 function scopeAnchor() {
@@ -621,6 +655,15 @@ function effectResult(states) {
 
 function scopeOptions() {
   const query = scopeInput.value.trim().toLowerCase();
+  if (scope.anchor === "log-job") {
+    const group = followedGroup();
+    const head = group?.jobs.length && !view.jobsFilter
+      ? [{id: `all:${group.key || group.id}`, name: "All builds", search: "all builds", count: group.jobs.length, countTitle: "builds in this evaluation"}]
+      : [];
+    return head.concat(logSiblings().map(job => ({id: job.id, name: job.name, result: job.state,
+      owner: [STATE_LABEL[job.state], job.system, job.started ? human(jobDuration(job)) : null].filter(Boolean).join(" · ")})))
+      .filter(option => !query || option.name.toLowerCase().includes(query));
+  }
   if (currentPage() === "effects") {
     const repos = view.data?.effect_repos || [];
     const options = [{id: null, name: "All repositories", search: "all repositories", count: repos.reduce((sum, repo) => sum + repo.runs, 0)}];
@@ -651,10 +694,11 @@ function renderScope() {
     item.setAttribute("role", "option");
     item.setAttribute("aria-selected", String(index === scope.active));
     if (option.id === scopeCurrent()) item.classList.add("current");
-    const mark = el("span", option.id ? `mark s-${option.result}` : "mark all");
+    const mark = el("span", option.id && !String(option.id).startsWith("all:") ? `mark s-${option.result}` : "mark all");
     const name = el("span", "scope-name", option.name);
     const meta = el("span", "scope-meta");
     if (option.id) meta.append([option.owner, option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
+    if (scope.anchor === "log-job") item.classList.add("build-item");
     const count = el("span", "scope-count", option.count ? String(option.count) : "");
     count.title = option.countTitle || "evaluations on the board";
     item.append(mark, name, meta, count);
@@ -666,7 +710,7 @@ function renderScope() {
       }
     });
     return item;
-  }) : [el("div", "scope-empty", "No repository matches.")]));
+  }) : [el("div", "scope-empty", scope.anchor === "log-job" ? "No build matches." : "No repository matches.")]));
 }
 
 function highlightScope() {
@@ -689,6 +733,10 @@ function openScope(id = "scope-button") {
   hideTip();
   scope.anchor = id;
   scopeInput.value = "";
+  const builds = id === "log-job";
+  scopeInput.placeholder = builds ? "find a build…" : "find a repository…";
+  scopeInput.setAttribute("aria-label", builds ? "Find a build" : "Find a repository");
+  scopeMenu.setAttribute("aria-label", builds ? "Choose a build" : "Choose a repository");
   scope.active = Math.max(0, scopeOptions().findIndex(option => option.id === scopeCurrent()));
   renderScope();
   scopeMenu.hidden = false;
@@ -706,6 +754,15 @@ function chooseScope(index) {
   const option = scope.options[index];
   if (!option) return;
   closeScope();
+  if (scope.anchor === "log-job") {
+    if (String(option.id).startsWith("all:")) {
+      view.follow = true;
+      view.selected = null;
+      if (location.hash.startsWith("#build/")) setHash(view.repo ? `#repo/${view.repo}` : "");
+      render();
+    } else tail(option.id);
+    return;
+  }
   if (currentPage() === "effects") {
     location.hash = option.id ? `#effects/${option.id}` : "#effects";
     return;
@@ -722,7 +779,7 @@ scopeInput.addEventListener("keydown", event => {
   if (event.key === "Escape") { event.preventDefault(); closeScope(); scopeAnchor()?.focus(); }
 });
 document.addEventListener("click", event => {
-  if (!scopeMenu.hidden && !scopeMenu.contains(event.target) && !event.target.closest(".scope-button")) closeScope();
+  if (!scopeMenu.hidden && !scopeMenu.contains(event.target) && !event.target.closest(".scope-button, #log-job")) closeScope();
 });
 addEventListener("resize", () => { if (!scopeMenu.hidden) placeScope(); });
 addEventListener("scroll", () => { if (!scopeMenu.hidden) placeScope(); }, {passive: true});
@@ -1365,6 +1422,9 @@ function settleIn() {
 function pickRepo(id) {
   view.repo = id;
   view.evalId = null;
+  // The log follows the new scope instead of keeping a build of another repository.
+  view.follow = true;
+  view.selected = null;
   setHash(id ? `#repo/${id}` : "");
   render();
 }
@@ -1387,18 +1447,42 @@ function currentTarget() {
   if (!view.follow && view.selected) {
     return view.jobs.get(view.selected)?.job || view.extra.get(view.selected) || {id: view.selected, name: "loading…", state: "queued"};
   }
-  const groups = visibleGroups();
-  const filter = view.evalId ? view.evalFilter : view.jobsFilter || "all";
-  for (const group of groups) {
-    const running = group.jobs.find(job => job.state === "run" && (filter === "all" || filter === "run"));
-    if (running) return running;
-  }
-  for (const group of groups) {
-    const pool = filter !== "all" ? group.jobs.filter(job => job.state === filter) : group.jobs;
-    const finished = pool.filter(job => job.completed).sort((a, b) => b.completed - a.completed)[0];
-    if (finished) return finished;
+  // A list of failed or running builds follows its first entry. Elsewhere no square is
+  // selected and the log pane shows all builds of the top evaluation together.
+  if (view.jobsFilter && !view.evalId) {
+    const pool = visibleGroups()[0]?.jobs || [];
+    return pool.find(job => job.state === "run") || pool.find(job => job.state !== "queued") || pool[0] || null;
   }
   return null;
+}
+
+function followedGroup() {
+  // The newest evaluation that has builds; ones still evaluating have nothing to show yet.
+  if (view.jobsFilter && !view.evalId) return null;
+  return visibleGroups().find(group => group.jobs.length) || null;
+}
+
+// The card whose builds the log pane shows: the selected square's, else the followed one.
+function loggedGroupKey(target) {
+  if (target) {
+    const evaluation = view.jobs.get(target.id)?.evaluation;
+    const group = evaluation && boardGroups().find(entry => entry.evaluations.some(row => row.id === evaluation.id));
+    return group?.key || null;
+  }
+  return followedGroup()?.key || null;
+}
+
+function waitingText() {
+  const top = visibleGroups()[0];
+  if (top && !view.jobsFilter) {
+    const name = `${top.project || "this repository"} ${String(top.commit || "").slice(0, 7)}`.trim();
+    return top.total ? `Nothing to show for ${name} with this filter.` : `Waiting for ${name} to finish evaluating…`;
+  }
+  if (view.repo) {
+    const repo = (view.data?.repos || []).find(entry => entry.id === view.repo);
+    return `Waiting for the first build of ${repo?.name || "this repository"}…`;
+  }
+  return "Waiting for builds…";
 }
 
 async function loadExtra(id) {
@@ -1477,19 +1561,38 @@ function readable(line) {
   }
 }
 
-function appendLines(lines) {
+const PREFIX_HUES = [210, 150, 35, 280, 0, 180, 95, 320];
+
+function prefixHue(label) {
+  let hash = 0;
+  for (const char of label) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return PREFIX_HUES[hash % PREFIX_HUES.length];
+}
+
+function appendLines(lines, label = null) {
   lines = lines.map(readable).filter(line => line != null && line !== "");
   const atEnd = logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 24;
   const cursor = logBody.querySelector(".cursor");
   const fragment = document.createDocumentFragment();
   for (const text of lines) {
+    if (label) {
+      const prefix = el("span", "log-prefix", label);
+      prefix.style.color = `hsl(${prefixHue(label)} 60% 68%)`;
+      fragment.append(prefix, " ");
+    }
     fragment.append(el("span", lineClass(text), text), "\n");
     view.log.lines++;
   }
   logBody.insertBefore(fragment, cursor);
-  while (view.log.lines > MAX_LOG_LINES && logBody.firstChild !== cursor) {
-    logBody.firstChild.remove();
-    if (logBody.firstChild?.nodeType === Node.TEXT_NODE) logBody.firstChild.remove();
+  while (view.log.lines > MAX_LOG_LINES && logBody.firstChild && logBody.firstChild !== cursor) {
+    // Drop one whole line: everything up to and including its newline.
+    let node = logBody.firstChild;
+    while (node && node !== cursor && !(node.nodeType === Node.TEXT_NODE && node.data.endsWith("\n"))) {
+      const next = node.nextSibling;
+      node.remove();
+      node = next;
+    }
+    node?.nodeType === Node.TEXT_NODE && node.remove();
     view.log.lines--;
   }
   if (atEnd) logBody.scrollTop = logBody.scrollHeight;
@@ -1498,6 +1601,8 @@ function appendLines(lines) {
 function resetLog(withCursor) {
   view.log.stream?.close();
   view.log.stream = null;
+  for (const stream of view.log.all?.streams.values() || []) stream.close();
+  view.log.all = null;
   view.log.lines = 0;
   logBody.replaceChildren();
   if (withCursor) logBody.append(el("span", "cursor", "▌"));
@@ -1598,8 +1703,8 @@ function logMeta(job, owner) {
   if (owner) {
     const commit = commitLink(owner.commit, owner.repo_url);
     commit.className = "plain mono";
-    parts.push(commit, " ", link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"));
-    if (owner.jobset) parts.push(` · ${owner.jobset}`);
+    parts.push(commit, " ", repoInfo(link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"), owner.project_id));
+    if (owner.jobset) parts.push(" · ", jobsetInfo(owner.project_id, owner.jobset));
   }
   parts.push(` · ${STATE_LABEL[job.state]}`);
   const duration = el("span");
@@ -1609,25 +1714,155 @@ function logMeta(job, owner) {
   meta.replaceChildren(...parts);
 }
 
+const ALL_STREAMS = 4;       // live logs at once; the browser allows six connections per host
+const ALL_TAIL = 40;         // lines of each finished build in the combined log
+const ALL_FETCH_LIMIT = 24;  // beyond this many finished builds, only failed ones are fetched
+
+function jobLabels(group) {
+  // Prefix by job name, and by jobset too when the evaluation has several.
+  const labels = new Map();
+  const rows = group.evaluations || [];
+  for (const row of rows) {
+    for (const job of row.jobs || []) labels.set(job.id, rows.length > 1 && row.jobset ? `${row.jobset}/${job.name}` : job.name);
+  }
+  for (const job of group.jobs) if (!labels.has(job.id)) labels.set(job.id, job.name);
+  return labels;
+}
+
+function syncAll(group) {
+  const key = `all:${group.key || group.id}`;
+  const jobs = group.jobs;
+  const counts = {ok: 0, fail: 0, run: 0, queued: 0, skip: 0};
+  for (const job of jobs) counts[job.state] = (counts[job.state] || 0) + 1;
+  $("#log-job-name").textContent = "all builds";
+  $("#log-job").disabled = jobs.length === 0;
+  const meta = [];
+  const commit = commitLink(group.commit, group.repo_url);
+  commit.className = "plain mono";
+  meta.push(commit, " ", repoInfo(link(`#eval/${group.id}`, "plain", group.project || "evaluation"), group.project_id),
+    ` · ${jobs.length} build${jobs.length === 1 ? "" : "s"}`);
+  for (const state of ["run", "fail", "queued"]) if (counts[state]) meta.push(` · ${counts[state]} ${STATE_LABEL[state]}`);
+  $("#log-meta").replaceChildren(...meta);
+  $("#log-dot").dataset.state = counts.run ? "run" : counts.fail ? "fail" : counts.queued ? "queued" : "ok";
+  $("#log-raw").hidden = true;
+  view.log.waiting = null;
+  if (view.log.id !== key) {
+    resetLog(true);
+    view.log.id = key;
+    view.log.state = null;
+    view.log.all = {streams: new Map(), handled: new Set(), fetches: [], fetching: 0, skipped: 0, noted: false};
+  }
+  const all = view.log.all;
+  const labels = jobLabels(group);
+  const finished = jobs.filter(job => job.state === "ok" || job.state === "fail" || job.state === "skip");
+  const many = finished.length > ALL_FETCH_LIMIT;
+  for (const job of jobs) {
+    if (all.handled.has(job.id)) continue;
+    const label = labels.get(job.id);
+    if (job.state === "run" && all.streams.size < ALL_STREAMS) {
+      all.handled.add(job.id);
+      const stream = new EventSource(`/builds/${job.id}/log/stream`);
+      all.streams.set(job.id, stream);
+      const end = () => {
+        stream.close();
+        if (view.log.all === all) all.streams.delete(job.id);
+        if (view.log.all === all) syncLog();  // a free slot for the next running build
+      };
+      stream.onmessage = ({data}) => { if (view.log.all === all) appendLines(data.split("\n"), label); };
+      stream.addEventListener("done", end);
+      stream.onerror = end;
+    } else if (finished.includes(job)) {
+      all.handled.add(job.id);
+      if (job.state === "skip") continue;
+      if (many && job.state !== "fail") {
+        all.skipped++;
+        continue;
+      }
+      all.fetches.push({job, label});
+    }
+  }
+  pumpAll(all);
+  if (all.skipped && !all.noted && !all.fetches.length && !all.fetching) {
+    all.noted = true;
+    appendLines([`— ${all.skipped} more finished builds; pick one in the title to see its log —`]);
+  }
+  const busy = counts.run || counts.queued || all.streams.size || all.fetching || all.fetches.length;
+  if (!busy) logBody.querySelector(".cursor")?.remove();
+}
+
+async function pumpAll(all) {
+  while (all.fetching < 2 && all.fetches.length) {
+    const {job, label} = all.fetches.shift();
+    all.fetching++;
+    (async () => {
+      let lines;
+      try {
+        const response = await fetch(`/builds/${job.id}/log`, {cache: "no-store"});
+        const text = response.ok ? await response.text() : "";
+        lines = text.trim() ? text.replace(/\n$/, "").split("\n").slice(-ALL_TAIL) : ["(no log: the output came from the cache)"];
+      } catch {
+        lines = ["(log unavailable)"];
+      }
+      all.fetching--;
+      if (view.log.all !== all) return;
+      appendLines(lines, label);
+      pumpAll(all);
+      if (!all.fetching && !all.fetches.length) syncLog();
+    })();
+  }
+}
+
 function syncLog() {
   if (!view.follow && view.selected && !view.jobs.has(view.selected)) loadExtra(view.selected);
   const job = currentTarget();
   const dot = $("#log-dot");
-  if (!job) {
-    $("#log-job").textContent = "no build selected";
-    $("#log-meta").textContent = "";
-    dot.dataset.state = "";
+  const pick = $("#log-job");
+  const followed = job ? null : followedGroup();
+  if (followed?.jobs.length) {
+    syncAll(followed);
+    if (!scopeMenu.hidden && scope.anchor === "log-job") renderScope();
     return;
   }
+  if (!job) {
+    $("#log-job-name").textContent = "no build yet";
+    pick.disabled = true;
+    $("#log-meta").textContent = "";
+    $("#log-raw").hidden = true;
+    dot.dataset.state = "";
+    const text = waitingText();
+    if (view.log.id !== null || view.log.waiting !== text) {
+      resetLog(true);
+      view.log.id = null;
+      view.log.state = null;
+      view.log.waiting = text;
+      logBody.prepend(el("span", "log-waiting", text + "\n"));
+    }
+    return;
+  }
+  view.log.waiting = null;
   const owner = view.jobs.get(job.id)?.evaluation;
-  $("#log-job").textContent = job.name;
+  $("#log-job-name").textContent = job.name;
   logMeta(job, owner);
   dot.dataset.state = job.state;
   // A running job that finished keeps its streamed log; anything else reloads.
   const finishedStream = view.log.id === job.id && view.log.state === "run" && job.state !== "run";
   if (view.log.id !== job.id || (view.log.state !== job.state && !finishedStream)) openLog(job);
   else if (finishedStream) view.log.state = job.state;
+  pick.disabled = logSiblings().length < 2;
+  if (!scopeMenu.hidden && scope.anchor === "log-job") renderScope();
 }
+
+$("#log-job").addEventListener("click", event => {
+  event.stopPropagation();  // on phones the header also opens and closes the dock
+  if (scopeMenu.hidden || scope.anchor !== "log-job") openScope("log-job");
+  else closeScope();
+});
+$("#log-toggle").addEventListener("keydown", event => {
+  if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    event.currentTarget.click();
+  }
+});
 
 function tail(id) {
   view.selected = id;
@@ -1712,7 +1947,9 @@ const SWITCH_DELAY = 300;    // moving from one square to the next while a card 
 
 function row(label, value) {
   const line = el("div", "tip-row");
-  line.append(el("span", null, label), el("b", null, value));
+  const cell = el("b");
+  cell.append(value);
+  line.append(el("span", null, label), cell);
   return line;
 }
 
@@ -1787,7 +2024,7 @@ async function loadForge(key) {
   const entry = {loading: true};
   forgeDetails.set(key, entry);
   try {
-    const query = new URLSearchParams(kind === "commit" ? {repo: slug, sha: id} : {repo: slug, number: id});
+    const query = new URLSearchParams(kind === "commit" ? {repo: slug, sha: id} : kind === "branch" ? {repo: slug, name: id} : {repo: slug, number: id});
     const response = await fetch(`/board/${kind}?${query}`, {cache: "no-store"});
     if (!response.ok) throw new Error(response.status === 404 ? "not found on GitHub" : `HTTP ${response.status}`);
     entry.data = await response.json();
@@ -1853,14 +2090,34 @@ function forgeContent(key, target) {
   }
   const href = target.href;
   const actions = el("div", "tip-actions");
-  if (href) actions.append(external(href, "tip-action", kind === "commit" ? "Commit ↗" : "Pull request ↗"));
+  if (href) actions.append(external(href, "tip-action", {commit: "Commit ↗", branch: "Branch ↗"}[kind] || "Pull request ↗"));
   if (kind === "commit") actions.append(copyAction("Copy SHA", id));
   const data = entry.data;
   if (!data) {
-    const title = el("div", "tip-name", kind === "commit" ? `${slug} · ${id.slice(0, 7)}` : `${slug} #${id}`);
+    const title = el("div", "tip-name", kind === "commit" ? `${slug} · ${id.slice(0, 7)}` : kind === "branch" ? `${slug} · ${id}` : `${slug} #${id}`);
     const note = el("div", "tip-note", entry.loading ? "loading details from GitHub…" : `no details: ${entry.error}`);
     if (entry.loading) note.prepend(el("span", "spinner"));
     return [title, note, actions];
+  }
+  if (kind === "branch") {
+    const pills = el("div", "tip-pills");
+    pills.append(el("span", "pill mono", data.name));
+    if (data.protected) pills.append(el("span", "pill", "protected"));
+    const parts = [pills];
+    if (data.sha) {
+      const head = el("div", "tip-title", data.subject || "(no commit message)");
+      parts.push(el("div", "tip-note", "latest commit"), head,
+        row("commit", data.sha.slice(0, 12) + (data.verified ? " · verified" : "")),
+        row("author", who(data.author)), row("committed", when(data.author.date)));
+    }
+    for (const pull of data.pulls) {
+      const site = forge(`https://github.com/${slug}`);
+      const label = `#${pull.number} ${pull.title}${pull.draft ? " (draft)" : ""}`;
+      parts.push(row("open PR", site ? external(site.pr(pull.number), "plain", label) : label));
+    }
+    if (data.sha) actions.append(copyAction("Copy SHA", data.sha));
+    parts.push(row("repository", slug), actions);
+    return parts;
   }
   if (kind === "commit") {
     const [subject, ...rest] = data.message.split("\n");
@@ -1908,8 +2165,59 @@ function forgeContent(key, target) {
   return parts;
 }
 
+function infoContent(key) {
+  const [kind, projectId, name] = key.split("|");
+  const repo = (view.data?.repos || []).find(entry => entry.id === projectId);
+  const jobsets = (view.data?.jobsets || []).filter(entry => entry.project_id === projectId);
+  const projectName = repo?.name || jobsets[0]?.project || "repository";
+  const actions = el("div", "tip-actions");
+  if (kind === "jobset") {
+    const jobset = jobsets.find(entry => entry.jobset === name);
+    const pills = el("div", "tip-pills");
+    pills.append(el("span", "pill mono", name));
+    if (jobset?.state) {
+      const state = el("span", "pill", jobset.state);
+      if (jobset.state === "enabled") state.dataset.state = "ok";
+      pills.append(state);
+    }
+    const parts = [el("div", "tip-name", `${projectName} · jobset`), pills];
+    if (!jobset) return [...parts, el("div", "tip-note", "no details for this jobset yet")];
+    parts.push(row("builds", jobset.expression || "—"));
+    if (jobset.branch) parts.push(row("branch", jobset.branch));
+    if (jobset.systems.length) parts.push(row("systems", jobset.systems.join(", ")));
+    if (jobset.interval) parts.push(row("checks", `every ${human(jobset.interval)}`));
+    if (jobset.trigger) parts.push(row("trigger", jobset.trigger.replaceAll("_", " ")));
+    parts.push(row("source", jobset.flake ? "flake" : "legacy expression"));
+    actions.append(link(`#repo/${projectId}`, "tip-action", "Evaluations"));
+    parts.push(actions);
+    return parts;
+  }
+  const parts = [el("div", "tip-title", projectName)];
+  const slug = githubSlug(repo?.url || "");
+  if (slug || repo?.url) parts.push(el("div", "tip-note", slug || repo.url));
+  const runs = repo?.runs || [];
+  const last = runs.at(-1);
+  if (last) {
+    const pill = el("span", "pill", STATE_LABEL[last.result] || last.result);
+    pill.dataset.state = last.result;
+    const pills = el("div", "tip-pills");
+    pills.append(pill, el("span", "pill mono", last.commit.slice(0, 7)));
+    parts.push(pills, row("last run", `${ago(last.time)}${last.duration != null ? ` · ${human(last.duration)}` : ""}`));
+  }
+  if (repo?.pass_rate != null) parts.push(row("pass rate", `${repo.pass_rate}% of the last ${runs.filter(run => run.result === "ok" || run.result === "fail").length}`));
+  if (repo?.median != null) parts.push(row("median build", human(repo.median)));
+  for (const jobset of jobsets) {
+    parts.push(row(jobset.jobset, [jobset.expression, jobset.systems.join(", ")].filter(Boolean).join(" · ")));
+  }
+  actions.append(link(`#repo/${projectId}`, "tip-action", "Evaluations"));
+  const site = forge(repo?.url || "");
+  if (site) actions.append(external(site.base, "tip-action", "Repository ↗"));
+  parts.push(actions);
+  return parts;
+}
+
 function tipKey(target) {
-  return target.dataset.build || target.dataset.run || target.dataset.forge;
+  return target.dataset.build || target.dataset.run || target.dataset.forge || target.dataset.info;
 }
 
 function shown(element) {
@@ -1921,7 +2229,7 @@ function tipElementFor(key) {
   // The same commit or build can appear several times, some of it in hidden views: take a
   // visible copy, preferably the hovered one or the one nearest to where the card was anchored.
   const value = CSS.escape(key);
-  const all = [...document.querySelectorAll(`[data-build="${value}"], [data-run="${value}"], [data-forge="${value}"]`)]
+  const all = [...document.querySelectorAll(`[data-build="${value}"], [data-run="${value}"], [data-forge="${value}"], [data-info="${value}"]`)]
     .filter(shown);
   const hovered = all.find(element => element.matches(":hover"));
   if (hovered || !view.tipAnchor) return hovered || all[0] || null;
@@ -1934,6 +2242,7 @@ function tipElementFor(key) {
 
 function tipContent(target) {
   if (target.dataset.forge) return forgeContent(target.dataset.forge, target);
+  if (target.dataset.info) return infoContent(target.dataset.info);
   if (target.dataset.build) {
     const entry = view.jobs.get(target.dataset.build);
     if (!entry) return null;
@@ -1993,7 +2302,7 @@ function placeTip(target) {
     tip.prepend(close);
   }
   tip.hidden = false;
-  tip.classList.toggle("wide", Boolean(target.dataset.forge));
+  tip.classList.toggle("wide", Boolean(target.dataset.forge || target.dataset.info?.startsWith("repo|")));
   const box = target.getBoundingClientRect();
   view.tipAnchor = {left: box.left, top: box.top};
   const width = tip.offsetWidth;
@@ -2049,7 +2358,7 @@ function refreshTip() {
 }
 
 function tipFor(event) {
-  return event.target.closest?.("[data-build], [data-run], [data-forge]");
+  return event.target.closest?.("[data-build], [data-run], [data-forge], [data-info]");
 }
 
 document.addEventListener("pointerover", event => {

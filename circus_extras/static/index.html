@@ -66,14 +66,14 @@
         <section id="log" class="log" aria-label="Build log" data-open="true">
           <span class="grabber" aria-hidden="true"></span>
           <div class="log-head">
-            <button id="log-toggle" class="log-title" type="button" aria-expanded="true" aria-controls="log-body">
+            <div id="log-toggle" class="log-title" aria-expanded="true" aria-controls="log-body">
               <span id="log-dot" class="dot" aria-hidden="true"></span>
               <span class="log-names">
-                <span id="log-job" class="mono">waiting for Circus…</span>
+                <button id="log-job" class="log-pick mono" type="button" aria-haspopup="listbox" aria-expanded="false" title="Show another build of this evaluation"><span id="log-job-name">waiting for Circus…</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
                 <span id="log-meta" class="muted small"></span>
               </span>
               <svg class="chev" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
-            </button>
+            </div>
           </div>
           <pre id="log-body" class="log-body" tabindex="0"></pre>
           <div class="log-foot small muted">

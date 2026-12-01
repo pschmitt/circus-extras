@@ -173,6 +173,7 @@ class EffectsAndForgeTests(unittest.TestCase):
         forge = SimpleNamespace(
             commit=lambda slug, sha: {"sha": sha, "slug": slug},
             pull=lambda slug, number: None,
+            branch=lambda slug, name: {"name": name},
         )
         saved = main.FORGES.get(None)
         main.FORGES[None] = forge
@@ -213,3 +214,8 @@ class EffectsAndForgeTests(unittest.TestCase):
         self.assertEqual(self.status("/board/commit?repo=o/one&sha=nothex"), 400)
         self.assertEqual(self.status("/board/pr?repo=o/one&number=x"), 400)
         self.assertEqual(self.status("/board/pr?repo=o/one&number=5"), 404)
+
+    def test_branch_details_validate_the_name(self):
+        self.assertEqual(self.get("/board/branch?repo=o/one&name=feature/x"), {"name": "feature/x"})
+        for bad in ("a..b", "/lead", "trail/", "sp%20ace", ""):
+            self.assertEqual(self.status(f"/board/branch?repo=o/one&name={bad}"), 400, bad)

@@ -4,6 +4,7 @@ from collections import OrderedDict
 import re
 from threading import Lock
 from time import monotonic
+from urllib.parse import quote
 from urllib.error import HTTPError
 
 COMMIT_CACHE = 1024
@@ -13,6 +14,8 @@ MESSAGE_LIMIT = 4000
 BODY_LIMIT = 600
 SLUG = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 SHA = re.compile(r"[0-9a-f]{7,64}")
+BRANCH = re.compile(r"(?!.*\.\.)(?!/)[A-Za-z0-9._/+-]{1,200}(?<!/)")
+BRANCH_TTL = 60     # seconds a branch's head is reused
 
 
 def github_slug(repository):
@@ -56,6 +59,23 @@ def commit_details(data):
         "deletions": stats.get("deletions"),
         "files": len(data.get("files") or []) if data.get("files") is not None else None,
         "url": data.get("html_url"),
+    }
+
+
+def branch_details(data, pulls):
+    head = data.get("commit") or {}
+    commit = head.get("commit") or {}
+    message = commit.get("message") or ""
+    return {
+        "name": data.get("name"),
+        "protected": bool(data.get("protected")),
+        "sha": head.get("sha"),
+        "subject": message.split("\n", 1)[0][:300],
+        "author": person(head.get("author"), commit.get("author")),
+        "verified": bool((commit.get("verification") or {}).get("verified")),
+        "pulls": [{"number": pull.get("number"), "title": (pull.get("title") or "")[:200], "draft": bool(pull.get("draft"))}
+                  for pull in (pulls or [])[:3]],
+        "url": (data.get("_links") or {}).get("html"),
     }
 
 
@@ -113,6 +133,18 @@ class ForgeMeta:
     def commit(self, slug, sha):
         return self.cached(("commit", slug, sha), None,
                            lambda: commit_details(self.github.request(slug, f"commits/{sha}")))
+
+    def branch(self, slug, name):
+        def fetch():
+            data = self.github.request(slug, f"branches/{quote(name, safe='')}")
+            owner = slug.split("/")[0]
+            try:
+                pulls = self.github.request(slug, "pulls", state="open", head=f"{owner}:{name}", per_page=3)
+            except HTTPError as error:
+                error.close()
+                pulls = []
+            return branch_details(data, pulls)
+        return self.cached(("branch", slug, name), BRANCH_TTL, fetch)
 
     def pull(self, slug, number):
         return self.cached(("pull", slug, number), PULL_TTL,

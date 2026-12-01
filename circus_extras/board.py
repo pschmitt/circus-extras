@@ -178,6 +178,13 @@ class Board:
                     "project": project["name"],
                     "jobset": row["name"],
                     "repo_url": urls.get(project["id"], ""),
+                    "expression": row.get("nix_expression"),
+                    "branch": row.get("branch") or row.get("branch_pattern"),
+                    "systems": row.get("systems") or [],
+                    "interval": row.get("check_interval"),
+                    "state": row.get("state") or ("enabled" if row.get("enabled", True) else "disabled"),
+                    "trigger": row.get("trigger_mode"),
+                    "flake": row.get("flake_mode"),
                 }
         with self.lock:
             self.jobsets = jobsets
@@ -529,5 +536,7 @@ class Board:
             "workers_complete": complete,
             "evaluations": [self.evaluation(row, jobsets, cookie) for row in evaluations],
             "repos": self.repo_history(projects, jobsets, cookie) if history else self.cached_history(projects),
+            "jobsets": [{"id": key, **{field: value for field, value in row.items() if field != "repo_url"}}
+                        for key, row in jobsets.items()],
             "refreshed_at": overview.get("refreshed_at"),
         }

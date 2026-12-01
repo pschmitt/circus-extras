@@ -17,7 +17,7 @@ from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, rea
 from .badge import Badges, svg as badge_svg
 from .board import Board
 from .bump import build_to_front, evaluation_to_front, may_bump
-from .forge_meta import SHA, SLUG, ForgeMeta, github_slug
+from .forge_meta import BRANCH, SHA, SLUG, ForgeMeta, github_slug
 from .github import GitHub
 from .native_capacity import worker_pool
 
@@ -272,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query)
                 limit = min(EFFECT_RUNS_MAX, max(1, int(query.get("limit", [str(EFFECT_RUNS)])[0] or EFFECT_RUNS)))
                 self.json(recent_effects(self.options.effects_directory, limit, query.get("repository", [None])[0]))
-            elif path in {"/board/commit", "/board/pr"}:
+            elif path in {"/board/commit", "/board/pr", "/board/branch"}:
                 self.forge_details(path, parse_qs(url.query))
             elif (match := BUILD_LINK.fullmatch(path)):
                 self.redirect("/#build/" + match[1])
@@ -345,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
         return {slug.lower() for slug in slugs if slug}
 
     def forge_details(self, path, query):
-        """A commit's or pull request's details from GitHub, for repositories on this dashboard only."""
+        """A commit's, branch's or pull request's details from GitHub, for repositories on this dashboard only."""
         slug = query.get("repo", [""])[0]
         if not SLUG.fullmatch(slug):
             self.send_error(400)
@@ -361,6 +361,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             details = self.forge.commit(slug, sha)
+        elif path == "/board/branch":
+            name = query.get("name", [""])[0]
+            if not BRANCH.fullmatch(name):
+                self.send_error(400)
+                return
+            details = self.forge.branch(slug, name)
         else:
             number = query.get("number", [""])[0]
             if not number.isdigit() or len(number) > 9:
