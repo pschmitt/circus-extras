@@ -74,11 +74,17 @@
               </span>
               <svg class="chev" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
             </div>
+            <button id="log-max" class="log-max" type="button" aria-pressed="false" title="Maximize the log (Esc restores it)" aria-label="Maximize the log">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="grow" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/><path class="shrink" d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>
+            </button>
           </div>
           <pre id="log-body" class="log-body" tabindex="0"></pre>
           <div class="log-foot small muted">
             <span>click a job to see its log</span>
-            <a id="log-raw" href="#" target="_blank" rel="noopener" hidden>open full log</a>
+            <span class="log-foot-right">
+              <a id="log-raw" href="#" target="_blank" rel="noopener" hidden>open full log</a>
+              <span id="log-live" class="log-live" title="Streaming the log as it is written" hidden><span class="dot" aria-hidden="true"></span>live</span>
+            </span>
           </div>
         </section>
 

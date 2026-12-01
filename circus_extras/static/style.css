@@ -268,6 +268,17 @@ button.cell:hover { transform: scale(1.25); }
 .log-offer { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding: 10px 12px; border: 1px solid #2a2d33; border-radius: 8px; background: #111215; font-family: var(--sans); color: var(--ink); white-space: normal; }
 .log-offer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .log-foot { flex: none; display: flex; justify-content: space-between; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--rule-soft); }
+.log-foot-right { display: inline-flex; align-items: center; gap: 12px; }
+.log-max { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); }
+.log-max:hover, .log-max:focus-visible { color: var(--ink-strong); background: var(--raised); }
+.log-max svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.log-max .shrink, .log.maximized .log-max .grow { display: none; }
+.log.maximized .log-max .shrink { display: inline; }
+/* Maximized: the pane covers the page below the header. */
+.log.maximized { position: fixed; z-index: 40; top: calc(var(--header) + 12px); left: 16px; right: 16px; bottom: 16px; height: auto !important; min-height: 0; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); }
+.log-live { display: inline-flex; align-items: center; gap: 6px; font: 600 0.6875rem var(--mono); color: var(--ok); letter-spacing: .04em; text-transform: uppercase; }
+.log-live[hidden] { display: none; }
+.log-live .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: breathe 1.6s ease-in-out infinite; }
 
 /* lower: repositories, workers, effects */
 .lower { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); grid-template-areas: "repos workers" "repos effects"; gap: 24px; align-items: start; }
@@ -548,6 +559,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .repo .bars { grid-column: 1 / -1; grid-row: 2; }
   .log { position: fixed; left: 8px; right: 8px; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); z-index: 10; height: auto; min-height: 0; border-bottom: 0; border-radius: 14px 14px 0 0; border-color: #2a2d33; box-shadow: 0 -12px 32px rgba(0, 0, 0, .45); }
   .log-title { cursor: pointer; min-height: 40px; }
+  .log-max { display: none; }
   .chev { display: block; }
   .log[data-open="true"] .chev { transform: rotate(180deg); }
   .log[data-open="false"] .log-body, .log[data-open="false"] .log-foot { display: none; }

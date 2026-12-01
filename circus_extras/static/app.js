@@ -1693,6 +1693,8 @@ function renderLoading() {
 }
 
 function render() {
+  requestAnimationFrame(fitLog);
+  requestAnimationFrame(syncLive);
   const data = view.data;
   // Without the board yet, a click still lands somewhere: the jobs list loads
   // on its own, everything else says it is waiting for Circus.
@@ -2308,7 +2310,7 @@ function tail(id) {
 // On wide screens the log pane fills the space from its top edge to the bottom of the window,
 // so its last lines are in view before the page is scrolled far enough for it to stick.
 function fitLog() {
-  if (matchMedia("(max-width: 760px)").matches) {
+  if (matchMedia("(max-width: 760px)").matches || logSection.classList.contains("maximized")) {
     logSection.style.removeProperty("height");
     return;
   }
@@ -2320,6 +2322,33 @@ function fitLog() {
 addEventListener("scroll", () => requestAnimationFrame(fitLog), {passive: true});
 addEventListener("resize", fitLog);
 requestAnimationFrame(fitLog);
+// The totals and cards above the pane fill in after the first paint: measure again when they move it.
+new ResizeObserver(() => requestAnimationFrame(fitLog)).observe(document.body);
+
+// Maximize the log pane over the page; the button or Escape restores it.
+function setMaximized(on) {
+  const atEnd = logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 24;
+  logSection.classList.toggle("maximized", on);
+  $("#log-max").setAttribute("aria-pressed", String(on));
+  $("#log-max").setAttribute("aria-label", on ? "Restore the log" : "Maximize the log");
+  $("#log-max").title = on ? "Restore the log (Esc)" : "Maximize the log (Esc restores it)";
+  fitLog();
+  if (atEnd) logBody.scrollTop = logBody.scrollHeight;
+}
+$("#log-max").addEventListener("click", event => {
+  event.stopPropagation();
+  setMaximized(!logSection.classList.contains("maximized"));
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && logSection.classList.contains("maximized") && tip.hidden) setMaximized(false);
+});
+
+// "live" in the log footer while a log streams in.
+function syncLive() {
+  const streaming = Boolean(view.log.stream) || Boolean(view.log.all?.streams.size);
+  $("#log-live").hidden = !streaming;
+}
+setInterval(syncLive, 1000);
 
 // The phone log dock has three sizes: closed, open and tall.
 const DOCK = ["closed", "open", "tall"];
