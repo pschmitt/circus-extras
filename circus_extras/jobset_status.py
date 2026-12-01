@@ -198,16 +198,38 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
         commit = evaluation["commit_hash"]
         known = old.get(key, {})
         settled = evaluation["status"] not in {"pending", "running"}
-        # A jobset whose final status (and check) are posted is not read again.
-        recent_enough = datetime.fromisoformat(evaluation["evaluation_time"].replace("Z", "+00:00")) >= check_cutoff
-        checks_done = not checks or known.get("check_final") or not (recent_enough or known.get("check"))
-        if settled and known.get("status") in FINAL and checks_done:
-            current[key] = known
+        recent = datetime.fromisoformat(evaluation["evaluation_time"].replace("Z", "+00:00")) >= check_cutoff
+        # New check runs only for recent pushes, so granting the permission does not
+        # flood older commits; existing ones keep being updated.
+        wants_check = checks and (recent or bool(known.get("check")))
+        # The commit status duplicates the check run, so it is only posted where there is
+        # no check run, and kept up to date where one was posted before.
+        wants_status = (not evaluation.get("pr_number") and not evaluation.get("superseded_by")
+                        and (not wants_check or known.get("status") not in {None, *FINAL}))
+        status_done = not wants_status or known.get("status") in FINAL
+        check_done = not wants_check or known.get("check_final")
+        if settled and status_done and check_done:
+            current[key] = known        # final everywhere: its builds are not read again
             continue
         builds = list(circus.items("/builds", evaluation_id=evaluation["id"]))
         record = dict(known)
-        status_wanted = not evaluation.get("pr_number") and not evaluation.get("superseded_by")
-        state = jobset_state(evaluation, builds) if status_wanted else None
+        if wants_check:
+            body = check_run(evaluation, builds, jobset, dashboard_url)
+            if known.get("digest") != digest(body) or known.get("evaluation") != evaluation["id"]:
+                if known.get("evaluation") not in {None, evaluation["id"]}:
+                    record.pop("check", None)   # a re-evaluation gets a check run of its own
+                try:
+                    record["check"] = post_check(github, repo, commit, body, record)
+                    record.update(digest=digest(body), evaluation=evaluation["id"],
+                                  check_final=body["status"] == "completed")
+                except NoChecks:
+                    print("The GitHub App lacks the Checks permission; skipping check runs", file=sys.stderr)
+                    checks = False
+                    wants_status = not evaluation.get("pr_number") and not evaluation.get("superseded_by")
+                except (OSError, URLError, ValueError, KeyError) as error:
+                    print(f"Could not update the check run for {key}: {type(error).__name__}", file=sys.stderr)
+                    failed = True
+        state = jobset_state(evaluation, builds) if wants_status else None
         if state is not None and known.get("status") != state:
             body = {"state": state, "description": DESCRIPTION, "context": f"circus/jobset/{jobset}"}
             if dashboard_url:
@@ -221,24 +243,6 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
                 print(f"Could not post circus/jobset/{jobset} for {repo}@{commit[:7]}: {type(error).__name__}",
                       file=sys.stderr)
                 failed = True
-        # New check runs only for recent pushes, so granting the permission does not
-        # flood older commits; existing ones keep being updated.
-        recent = datetime.fromisoformat(evaluation["evaluation_time"].replace("Z", "+00:00")) >= check_cutoff
-        if checks and (recent or known.get("check")):
-            body = check_run(evaluation, builds, jobset, dashboard_url)
-            if known.get("digest") != digest(body) or known.get("evaluation") != evaluation["id"]:
-                if known.get("evaluation") not in {None, evaluation["id"]}:
-                    record.pop("check", None)   # a re-evaluation gets a check run of its own
-                try:
-                    record["check"] = post_check(github, repo, commit, body, record)
-                    record.update(digest=digest(body), evaluation=evaluation["id"],
-                                  check_final=body["status"] == "completed")
-                except NoChecks:
-                    print("The GitHub App lacks the Checks permission; skipping check runs", file=sys.stderr)
-                    checks = False
-                except (OSError, URLError, ValueError, KeyError) as error:
-                    print(f"Could not update the check run for {key}: {type(error).__name__}", file=sys.stderr)
-                    failed = True
         if record:
             current[key] = record
     temp = state_file.with_suffix(".tmp")

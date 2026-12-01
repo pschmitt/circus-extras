@@ -44,7 +44,10 @@ jobs linked to their logs. Check runs appear in the Checks tab of commits and
 pull requests; the Actions tab only lists GitHub Actions runs, so nothing
 from outside can appear there. They need the App's **Checks: read and write**
 permission; until it is granted the timer skips them and keeps posting the
-statuses. New check runs are only created for pushes of the last six hours.
+statuses. Where a check run exists, the matching `circus/jobset/*` status is
+no longer posted (a status posted earlier is still brought to its final
+state), so each jobset shows once; the ci-workflows release gate reads the
+check runs and falls back to the statuses. New check runs are only created for pushes of the last six hours.
 Turn them off with `githubStatuses.checks = false`.
 
 For an existing Circus dashboard origin, enable `userSessions` to pass

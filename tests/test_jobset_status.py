@@ -90,6 +90,17 @@ class CheckRunTests(unittest.TestCase):
         sync(circus, github, self.state, timedelta(hours=1), checks=True)
         self.assertEqual(github.posts, [])                           # nothing changed
 
+    def test_check_run_replaces_the_status_but_an_earlier_status_is_finished(self):
+        main, arm = evaluation(1), evaluation(2, jobset=ARM, status="running")
+        circus = FakeCircus([main, arm], {main["id"]: ["succeeded"]})
+        state = self.temp_state()
+        state.write_text(json.dumps({"o/r@" + "a" * 40 + "/main": "pending"}))   # posted before checks
+        github = FakeGitHub()
+        sync(circus, github, state, timedelta(hours=1), checks=True)
+        statuses = [body["context"] for _, path, _, body in github.posts if path.startswith("statuses/")]
+        self.assertEqual(statuses, ["circus/jobset/main"])          # finished, main-arm gets none
+        self.assertEqual(sum(path == "check-runs" for _, path, _, _ in github.posts), 2)
+
     def test_missing_permission_skips_checks_but_keeps_statuses(self):
         main = evaluation(1)
         circus = FakeCircus([main], {main["id"]: ["succeeded"]})
