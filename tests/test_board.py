@@ -89,6 +89,18 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(timestamp("1970-01-01T00:01:00.123456789Z"), 60.123456)
         self.assertIsNone(timestamp(None))
 
+    def test_progress_is_sampled_while_evaluating_and_kept_after(self):
+        board = Board(None)
+        row = {"id": "e1", "status": "running", "attrs_done": 1, "attrs_total": 10}
+        self.assertEqual(len(board.track_progress(row)), 1)
+        self.assertEqual(len(board.track_progress(row)), 1)  # unchanged count, no new sample
+        row["attrs_done"] = 4
+        samples = board.track_progress(row)
+        self.assertEqual([sample[1:] for sample in samples], [[1, 10], [4, 10]])
+        row["status"] = "completed"
+        self.assertEqual(len(board.track_progress(row)), 2)
+        self.assertIsNone(board.track_progress({"id": "never-watched", "status": "completed"}))
+
     def test_states(self):
         self.assertEqual([state(s) for s in ("succeeded", "running", "pending", "cancelled", "dependency_failed")],
                          ["ok", "run", "queued", "skip", "fail"])

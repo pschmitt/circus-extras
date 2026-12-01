@@ -1686,7 +1686,7 @@ async function offerRootLog(job) {
     appendLines(text.replace(/\n$/, "").split("\n").slice(-MAX_LOG_LINES));
     logBody.scrollTop = logBody.scrollHeight;
   } catch {
-    if (view.log.id === id) appendLines(["The root cause's log is unavailable right now."]);
+    if (view.log.id === id) statusLines(["The root cause's log is unavailable right now."]);
   }
 }
 
@@ -1723,7 +1723,12 @@ function prefixHue(label) {
   return PREFIX_HUES[hash % PREFIX_HUES.length];
 }
 
-function appendLines(lines, label = null) {
+// A message about the log rather than a line of it: shown in italics.
+function statusLines(lines, label = null) {
+  appendLines(lines, label, true);
+}
+
+function appendLines(lines, label = null, status = false) {
   lines = lines.map(readable).filter(line => line != null && line !== "");
   const atEnd = logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 24;
   const cursor = logBody.querySelector(".cursor");
@@ -1734,7 +1739,7 @@ function appendLines(lines, label = null) {
       prefix.style.color = `hsl(${prefixHue(label)} 60% 68%)`;
       fragment.append(prefix, " ");
     }
-    fragment.append(el("span", lineClass(text), text), "\n");
+    fragment.append(el("span", status ? "l-status" : lineClass(text), text), "\n");
     view.log.lines++;
   }
   logBody.insertBefore(fragment, cursor);
@@ -1782,14 +1787,14 @@ async function openLog(job) {
       if (view.log.stream === stream) {
         view.log.stream = null;
         logBody.querySelector(".cursor")?.remove();
-        appendLines(["— live log disconnected; select the job again to reconnect —"]);
+        statusLines(["— live log disconnected; select the job again to reconnect —"]);
       }
     };
     return;
   }
   resetLog(false);
   if (job.state === "queued") {
-    appendLines([`waiting for a ${job.system || "matching"} worker…`]);
+    statusLines([`waiting for a ${job.system || "matching"} worker…`]);
     return;
   }
   const id = job.id;
@@ -1802,7 +1807,7 @@ async function openLog(job) {
     appendLines(text.replace(/\n$/, "").split("\n").slice(-MAX_LOG_LINES));
     logBody.scrollTop = logBody.scrollHeight;
   } catch {
-    if (view.log.id === id) appendLines(["No log available."]);
+    if (view.log.id === id) statusLines(["No log available."]);
   }
 }
 
@@ -1810,7 +1815,7 @@ async function openLog(job) {
 async function offerProducerLog(job) {
   const id = job.id;
   if (dependencyFailed(job)) return offerRootLog(job);
-  appendLines([job.started && job.completed && job.completed - job.started < 5
+  statusLines([job.started && job.completed && job.completed - job.started < 5
     ? "No log: this build's output came straight from the cache."
     : "No log was recorded for this build."]);
   let source = null;
@@ -1820,7 +1825,7 @@ async function offerProducerLog(job) {
   } catch { /* lookup is best effort */ }
   if (view.log.id !== id) return;
   if (!source || source.id === id) {
-    appendLines(["No earlier build of this job has a log either."]);
+    statusLines(["No earlier build of this job has a log either."]);
     return;
   }
   const note = el("span", "log-offer");
@@ -1835,7 +1840,7 @@ async function offerProducerLog(job) {
       const response = await fetch(`/builds/${source.id}/log`, {cache: "no-store"});
       if (view.log.id !== id) return;
       resetLog(false);
-      appendLines([`— log of build ${source.id}${source.kind === "same_derivation" ? ", which produced this output" : ", same job, different derivation"} —`]);
+      statusLines([`— log of build ${source.id}${source.kind === "same_derivation" ? ", which produced this output" : ", same job, different derivation"} —`]);
       appendLines((response.ok ? await response.text() : "That log is unavailable.").replace(/\n$/, "").split("\n").slice(-MAX_LOG_LINES));
       logBody.scrollTop = logBody.scrollHeight;
       $("#log-raw").href = `/builds/${source.id}/log`;
@@ -1938,10 +1943,104 @@ function syncAll(group) {
   pumpAll(all);
   if (all.skipped && !all.noted && !all.fetches.length && !all.fetching) {
     all.noted = true;
-    appendLines([`— ${all.skipped} more finished builds; pick one in the title to see its log —`]);
+    statusLines([`— ${all.skipped} more finished builds; pick one in the title to see its log —`]);
   }
   const busy = counts.run || counts.queued || all.streams.size || all.fetching || all.fetches.length;
   if (!busy) logBody.querySelector(".cursor")?.remove();
+}
+
+// Circus keeps no evaluation log: while an evaluation has no builds yet, the log pane shows
+// a timeline from what Circus does record (its times, status and the attribute count the
+// dashboard samples).
+function timeOfDay(seconds) {
+  return new Date(seconds * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+}
+
+function evaluating(row) {
+  return row.status === "pending" || row.status === "running";
+}
+
+function timelineLines(group) {
+  const lines = [];
+  const rows = group.evaluations || [];
+  for (const row of rows) {
+    const who = rows.length > 1 && row.jobset ? row.jobset : null;
+    const add = (time, text, cls = null) => lines.push({time, text, cls, who});
+    if (row.time) add(row.time, `queued for evaluation${row.jobset ? ` · jobset ${row.jobset}` : ""}`, "l-dim");
+    if (row.started) add(row.started, "evaluation started", "l-step");
+    const samples = row.progress || [];
+    samples.forEach(([time, done, total], index) => {
+      const previous = samples[index - 1];
+      const step = previous ? ` (+${fmt(done - previous[1])} in ${human(time - previous[0])})` : "";
+      add(time, `${fmt(done)}/${fmt(total)} attributes${step}`);
+    });
+    if (evaluating(row)) {
+      const first = samples[0];
+      const last = samples.at(-1);
+      const parts = [row.status === "pending" ? "waiting for the evaluator" : "evaluating"];
+      if (last) parts.push(`${fmt(last[1])}/${fmt(last[2])} attributes`);
+      if (first && last && last[0] > first[0] && last[1] > first[1]) {
+        const rate = (last[1] - first[1]) / (last[0] - first[0]);
+        parts.push(`${rate >= 1 ? rate.toFixed(1) : rate.toFixed(2)} attributes/s`);
+        if (last[2] > last[1]) parts.push(`about ${human((last[2] - last[1]) / rate)} left`);
+      } else if (!last && row.status === "running") parts.push("no attribute count yet");
+      add(null, parts.join(" · "), "l-status");
+    } else if (row.status === "failed" || row.status === "timed_out" || row.error) {
+      add(row.ended, `${row.status === "timed_out" ? "evaluation timed out" : "evaluation failed"}${row.error ? `: ${row.error}` : ""}`, "l-err");
+    } else if (row.status === "cancelled") {
+      add(row.ended, row.superseded_by ? `superseded by evaluation ${row.superseded_by}` : "cancelled", "l-status");
+    } else {
+      const took = row.started && row.ended ? ` in ${human(row.ended - row.started)}` : "";
+      add(row.ended, `evaluation finished${took} · ${row.jobs?.length || 0} builds`, "l-ok");
+    }
+  }
+  return lines;
+}
+
+function syncTimeline(group) {
+  const key = `eval:${group.key || group.id}`;
+  const rows = group.evaluations || [];
+  $("#log-job-name").textContent = "evaluation";
+  $("#log-job").disabled = true;
+  const commit = commitLink(group.commit, group.repo_url);
+  commit.className = "plain mono";
+  $("#log-meta").replaceChildren(commit, " ",
+    repoInfo(withLogo(link(`#eval/${group.id}`, "plain", group.project || "evaluation"), group.project, group.repo_url), group.project_id),
+    ` · ${rows.some(evaluating) ? "evaluating" : rows.some(row => row.status === "failed" || row.error) ? "failed" : "evaluated"}`);
+  $("#log-dot").dataset.state = rows.some(evaluating) ? "run" : rows.some(row => row.status === "failed" || row.error) ? "fail" : "ok";
+  $("#log-raw").hidden = true;
+  view.log.waiting = null;
+  const lines = timelineLines(group);
+  const signature = JSON.stringify(lines);
+  if (view.log.id === key && view.log.timeline === signature) return;
+  const atEnd = logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 24;
+  resetLog(rows.some(evaluating));
+  view.log.id = key;
+  view.log.state = null;
+  view.log.timeline = signature;
+  const cursor = logBody.querySelector(".cursor");
+  const fragment = document.createDocumentFragment();
+  for (const line of lines) {
+    fragment.append(el("span", "l-dim", line.time ? timeOfDay(line.time) : "  ·  ·  "), " ");
+    if (line.who) {
+      const prefix = el("span", "log-prefix", line.who);
+      prefix.style.color = `hsl(${prefixHue(line.who)} 60% 68%)`;
+      fragment.append(prefix, " ");
+    }
+    fragment.append(el("span", line.cls, line.text), "\n");
+  }
+  fragment.append(el("span", "l-status", "Circus keeps no evaluation log; this timeline is built from its progress."), "\n");
+  logBody.insertBefore(fragment, cursor);
+  if (atEnd) logBody.scrollTop = logBody.scrollHeight;
+}
+
+// The evaluation the log pane follows before any of its builds exist.
+function timelineGroup() {
+  if (view.jobsFilter && !view.evalId) return null;
+  const groups = visibleGroups();
+  const top = groups[0];
+  if (!top || top.jobs.length || !top.evaluations?.length) return null;
+  return view.evalId || !groups.some(group => group.jobs.length) ? top : null;
 }
 
 async function pumpAll(all) {
@@ -1950,16 +2049,19 @@ async function pumpAll(all) {
     all.fetching++;
     (async () => {
       let lines;
+      let status = false;
       try {
         const response = await fetch(`/builds/${job.id}/log`, {cache: "no-store"});
         const text = response.ok ? await response.text() : "";
-        lines = text.trim() ? text.replace(/\n$/, "").split("\n").slice(-ALL_TAIL) : ["(no log: the output came from the cache)"];
+        lines = text.trim() ? text.replace(/\n$/, "").split("\n").slice(-ALL_TAIL) : ["no log: the output came from the cache"];
+        status = !text.trim();
       } catch {
-        lines = ["(log unavailable)"];
+        lines = ["log unavailable"];
+        status = true;
       }
       all.fetching--;
       if (view.log.all !== all) return;
-      appendLines(lines, label);
+      appendLines(lines, label, status);
       pumpAll(all);
       if (!all.fetching && !all.fetches.length) syncLog();
     })();
@@ -1972,6 +2074,12 @@ function syncLog() {
   const dot = $("#log-dot");
   const pick = $("#log-job");
   const followed = job ? null : followedGroup();
+  const pending = job ? null : timelineGroup();
+  if (pending) {
+    syncTimeline(pending);
+    return;
+  }
+  view.log.timeline = null;
   if (followed?.jobs.length) {
     syncAll(followed);
     if (!scopeMenu.hidden && scope.anchor === "log-job") renderScope();

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import re
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 from urllib.error import HTTPError
 
 EVALUATIONS = 24
@@ -35,6 +35,9 @@ OK = {"succeeded"}
 WAITING = {"pending", "running"}
 SKIPPED = {"cancelled", "aborted"}
 
+
+PROGRESS_KEEP = 64      # evaluations whose attribute progress is remembered
+PROGRESS_SAMPLES = 120  # samples kept per evaluation
 
 def timestamp(value):
     """Parse an RFC 3339 timestamp from Circus into epoch seconds."""
@@ -107,6 +110,7 @@ class Board:
         self.fetching = {False: Lock(), True: Lock()}
         self.roles = {}                                      # session cookie -> (time, admin?)
         self.computing_history = Lock()
+        self.progress = {}                                   # evaluation id -> [[time, done, total], ...]
 
     def admin(self, cookie):
         """Whether the session belongs to an admin; raises when Circus rejects it.
@@ -209,6 +213,28 @@ class Board:
                 self.summaries[evaluation["id"]] = result
         return result
 
+    def track_progress(self, row):
+        """Samples of an evaluation's attribute count, kept while the dashboard watches it.
+
+        Circus keeps no evaluation log; these samples let the log pane draw a timeline
+        of an evaluation, also for a page opened halfway through it.
+        """
+        done, total = row.get("attrs_done"), row.get("attrs_total")
+        evaluating = row["status"] in {"pending", "running"}
+        with self.lock:
+            samples = self.progress.get(row["id"])
+            if samples is None and not evaluating:
+                return None
+            if samples is None:
+                samples = self.progress[row["id"]] = []
+                while len(self.progress) > PROGRESS_KEEP:
+                    self.progress.pop(next(iter(self.progress)))
+            if done is not None and (not samples or samples[-1][1:] != [done, total]):
+                samples.append([round(time(), 1), done, total])
+                if len(samples) > PROGRESS_SAMPLES:
+                    del samples[1:len(samples) - PROGRESS_SAMPLES + 1]   # keep the first one
+            return [list(sample) for sample in samples]
+
     def evaluation(self, row, jobsets, cookie):
         owner = jobsets.get(row["jobset_id"], {})
         with self.lock:
@@ -235,6 +261,10 @@ class Board:
             "status": row["status"],
             "attrs_done": row.get("attrs_done"),
             "attrs_total": row.get("attrs_total"),
+            "started": timestamp(row.get("started_at")),
+            "ended": timestamp(row.get("finished_at")),
+            "superseded_by": row.get("superseded_by"),
+            "progress": self.track_progress(row),
             "error": (row.get("error_message") or "")[:300],
             "jobs": jobs,
             **summary,

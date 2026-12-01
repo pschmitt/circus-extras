@@ -242,7 +242,7 @@ button.cell:hover { transform: scale(1.25); }
 .log-pick:hover, .log-pick[aria-expanded="true"] { background: rgba(255, 255, 255, .06); }
 .log-pick:disabled { cursor: default; background: none; }
 .log-pick:disabled svg { display: none; }
-.log-body .log-waiting { color: var(--muted); }
+.log-body .log-waiting, .log-body .l-status { color: var(--muted); font-style: italic; }
 .log-body .log-prefix { font-weight: 600; }
 .chev { display: none; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; transition: transform .2s; }
 .log-body { flex: 1; min-height: 0; margin: 0; padding: 12px 14px; overflow: auto; font: 0.7188rem/1.6 var(--mono); color: #b8bac2; white-space: pre-wrap; overflow-wrap: anywhere; }
