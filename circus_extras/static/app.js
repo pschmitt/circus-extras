@@ -513,10 +513,9 @@ async function loadDetail(id) {
 // The success rate has two readings: against every finished build (cancelled and aborted ones count as
 // misses), or against the builds that really ran to a verdict. A click on the tile flips between them.
 function successTile(totals, finished) {
-  if (view.rateRan) {
-    const ran = totals.succeeded + totals.failed;
-    return ["Success rate", ran ? `${(100 * totals.succeeded / ran).toFixed(1)}%` : "—",
-      `of ${fmt(ran)} that ran`, "ok"];
+  if (view.rateRan && totals.ran_rate != null) {
+    return ["Success rate", `${totals.ran_rate.toFixed(1)}%`,
+      `of ${fmt(finished - totals.skipped)} that ran`, "ok"];
   }
   return ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`,
     `of ${fmt(finished)} finished`, "ok"];

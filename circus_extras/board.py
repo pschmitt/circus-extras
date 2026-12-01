@@ -133,6 +133,7 @@ class Board:
         self.finished_jobs = {}
         self.owners = {}
         self.overviews = {}                                  # admin? -> (time, overview)
+        self.skipped = {}                                    # admin? -> (time, cancelled + aborted builds)
         self.fetching = {False: Lock(), True: Lock()}
         self.roles = {}                                      # session cookie -> (time, admin?)
         self.computing_history = Lock()
@@ -566,6 +567,25 @@ class Board:
             "completed": timestamp(match.get("completed_at")),
         }
 
+    def skipped_builds(self, cookie):
+        """Cancelled and aborted builds, which Circus's overview does not count; None when unavailable.
+
+        Cached like the overview, per kind of viewer, so a dashboard refresh costs no extra requests.
+        """
+        admin = self.admin(cookie)
+        with self.lock:
+            cached = self.skipped.get(admin)
+        if cached and monotonic() - cached[0] < OVERVIEW_TTL * 6:
+            return cached[1]
+        try:
+            count = sum(self.circus.get("/builds", cookie=cookie, status=status, limit=1)["total"]
+                        for status in sorted(SKIPPED))
+        except (OSError, ValueError, KeyError):
+            count = None
+        with self.lock:
+            self.skipped[admin] = (monotonic(), count)
+        return count
+
     def cached_history(self, projects):
         """Repository history from the cache, however old, or None."""
         key = frozenset(project["id"] for project in projects)
@@ -582,6 +602,8 @@ class Board:
         complete, workers = self.workers(overview, cookie)
         total = overview["total_builds"]
         finished = total - overview["running_builds"] - overview["pending_builds"]
+        skipped = self.skipped_builds(cookie)
+        ran = finished - skipped if skipped is not None else 0
         return {
             "totals": {
                 "total": total,
@@ -590,6 +612,8 @@ class Board:
                 "running": overview["running_builds"],
                 "queued": overview["pending_builds"],
                 "success_rate": round(100 * overview["completed_builds"] / finished) if finished > 0 else None,
+                "skipped": skipped,
+                "ran_rate": round(1000 * overview["completed_builds"] / ran) / 10 if ran else None,
                 "workers_online": overview["worker_online"],
                 "workers_total": overview["worker_total"],
             },
