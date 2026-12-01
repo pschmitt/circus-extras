@@ -109,7 +109,19 @@ class LogoTests(unittest.TestCase):
         meta = ForgeMeta(github)
         self.assertEqual(meta.logo("o/r"), ("image/svg+xml", b"<svg/>"))
         self.assertEqual(meta.logo("o/r"), ("image/svg+xml", b"<svg/>"))
-        self.assertEqual([path for _, path in github.calls], [".github/logo.svg", ".github/logo.png", "assets/logo.svg"])
+        # All locations are asked at once; the cached answer asks none again.
+        self.assertEqual(len(github.calls), 6)
+
+    def test_logo_survives_a_restart_on_disk(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            ForgeMeta(FakeGitHub({".github/logo.png": b"\x89PNG\r\n\x1a\nx"}), directory).logo("o/r")
+            ForgeMeta(FakeGitHub({}), directory).logo("o/none")
+            fresh = FakeGitHub({})
+            again = ForgeMeta(fresh, directory)
+            self.assertEqual(again.logo("o/r"), ("image/png", b"\x89PNG\r\n\x1a\nx"))
+            self.assertIsNone(again.logo("o/none"))
+            self.assertEqual(fresh.calls, [])
 
     def test_no_logo_is_remembered(self):
         github = FakeGitHub({})

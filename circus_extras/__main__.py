@@ -404,12 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def known_repositories(self):
-        """GitHub repositories (owner/repo) that Circus builds or that have publishing runs."""
-        with self.board.lock:
-            urls = [row.get("repo_url") for row in self.board.jobsets.values()]
-        slugs = {github_slug(url) for url in urls}
-        slugs.update(run["repository"] for run in all_effects(self.options.effects_directory))
-        return {slug.lower() for slug in slugs if slug}
+        return known_repositories(self.board, self.options.effects_directory)
 
     def logo(self, slug):
         """A repository's logo from GitHub, for repositories on this dashboard only."""
@@ -418,11 +413,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.options.user_sessions:
             self.circus.get("/builds", limit=1, cookie=self.dashboard_cookie())
-        found = self.forge.logo(slug) if slug.lower() in self.known_repositories() else None
+        known = self.known_repositories()
+        if not known:
+            # Just started: the repository list is not loaded yet. Not an answer to cache.
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Retry-After", "10")
+            self.end_headers()
+            return
+        found = self.forge.logo(slug) if slug.lower() in known else None
         if found is None:
             self.send_response(404)
             self.send_header("Content-Length", "0")
-            self.send_header("Cache-Control", "private, max-age=3600")
+            self.send_header("Cache-Control", "private, max-age=600")
             self.end_headers()
             return
         content_type, body = found
@@ -671,6 +675,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
 
+def known_repositories(board, effects_directory):
+    """GitHub repositories (owner/repo) that Circus builds or that have publishing runs."""
+    with board.lock:
+        urls = [row.get("repo_url") for row in board.jobsets.values()]
+    slugs = {github_slug(url) for url in urls}
+    slugs.update(run["repository"] for run in all_effects(effects_directory))
+    return {slug.lower() for slug in slugs if slug}
+
+
+def warm_logos(board, forge, effects_directory):
+    """Load every known repository's logo in the background, so pages do not wait for GitHub."""
+    while True:
+        slugs = set()
+        for _ in range(60):          # the jobset list fills in after the first board snapshot
+            slugs = known_repositories(board, effects_directory)
+            if slugs:
+                break
+            sleep(5)
+        for slug in sorted(slugs):
+            try:
+                forge.logo(slug)
+            except (HTTPError, URLError, OSError, ValueError):
+                pass
+        sleep(6 * 3600)
+
+
 def keep_warm(board):
     """Keep the overview, jobsets and repository history fresh with the service key.
 
@@ -705,6 +735,8 @@ def main():
                         help="Serve /badge/<repository>.svg to anyone, read with the API key")
     parser.add_argument("--github-token-file", type=Path,
                         help="GitHub token for commit and pull request details in hover cards (else anonymous)")
+    parser.add_argument("--logo-cache-dir", type=Path,
+                        help="Directory that keeps repository logos across restarts")
     parser.add_argument("--circus-logs-dir", type=Path,
                         help="Circus's build log directory, read for builds whose log Circus no longer serves")
     parser.add_argument("--nix-cache-url", action="append",
@@ -731,6 +763,9 @@ def main():
     if options.api_key_file and not options.adapter_only:
         board = BOARDS.setdefault(id(circus), Board(circus))
         Thread(target=keep_warm, args=(board,), daemon=True).start()
+        token = options.github_token_file
+        forge = FORGES.setdefault(token, ForgeMeta(GitHub(token), options.logo_cache_dir))
+        Thread(target=warm_logos, args=(board, forge, options.effects_directory), daemon=True).start()
     handler = partial(Handler, circus=circus, worker_client=worker_client, options=options, bump_client=bump_client)
     with ThreadingHTTPServer(("127.0.0.1", options.port), handler) as server:
         server.serve_forever()

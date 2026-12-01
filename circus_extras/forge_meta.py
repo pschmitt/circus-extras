@@ -1,10 +1,13 @@
 """Commit and pull request details from GitHub for the dashboard's hover cards."""
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
 import posixpath
 import re
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 from urllib.parse import quote
 from urllib.error import HTTPError
 
@@ -24,6 +27,8 @@ LOGO_PATHS = (".github/logo.svg", ".github/logo.png", "assets/logo.svg", "assets
 LOGO_TTL = 6 * 3600
 LOGO_LIMIT = 512 * 1024
 LOGO_HOPS = 4       # symlinks followed from one logo path
+LOGO_DISK_TTL = 24 * 3600      # a found logo on disk is reused this long
+LOGO_DISK_MISSING = 6 * 3600   # and a repository without one
 
 
 def image_type(body):
@@ -138,8 +143,9 @@ def pull_details(data):
 class ForgeMeta:
     """Cached GitHub lookups: a commit never changes, a pull request is re-read every few minutes."""
 
-    def __init__(self, github):
+    def __init__(self, github, cache_dir=None):
         self.github = github
+        self.cache_dir = Path(cache_dir) if cache_dir else None
         self.lock = Lock()
         self.cache = OrderedDict()   # key -> (time, ttl, value or None)
 
@@ -180,14 +186,53 @@ class ForgeMeta:
         return self.cached(("branch", slug, name), BRANCH_TTL, fetch)
 
     def logo(self, slug):
-        """(content type, bytes) of the repository's logo, or None."""
+        """(content type, bytes) of the repository's logo, or None.
+
+        All candidate paths are asked at once (the first in LOGO_PATHS order wins), and
+        the answer is kept on disk so a restart does not fetch every logo again.
+        """
         def fetch():
-            for path in LOGO_PATHS:
-                found = self.image(slug, path)
-                if found:
-                    return found
-            return None
+            stored = self.stored_logo(slug)
+            if stored is not None:
+                return stored or None
+            with ThreadPoolExecutor(max_workers=len(LOGO_PATHS)) as pool:
+                results = list(pool.map(lambda path: self.image(slug, path), LOGO_PATHS))
+            found = next((result for result in results if result), None)
+            self.store_logo(slug, found)
+            return found
         return self.cached(("logo", slug), LOGO_TTL, fetch, missing=LOGO_TTL)
+
+    def logo_files(self, slug):
+        name = slug.lower().replace("/", "__")
+        return self.cache_dir / f"{name}.json", self.cache_dir / f"{name}.img"
+
+    def stored_logo(self, slug):
+        """The logo kept on disk: (type, bytes), False for none, or None when unknown or stale."""
+        if self.cache_dir is None:
+            return None
+        meta_file, image_file = self.logo_files(slug)
+        try:
+            meta = json.loads(meta_file.read_text())
+            age = time() - meta["at"]
+            if not meta["type"]:
+                return False if age < LOGO_DISK_MISSING else None
+            if age >= LOGO_DISK_TTL:
+                return None
+            return meta["type"], image_file.read_bytes()
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def store_logo(self, slug, found):
+        if self.cache_dir is None:
+            return
+        meta_file, image_file = self.logo_files(slug)
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            if found:
+                image_file.write_bytes(found[1])
+            meta_file.write_text(json.dumps({"type": found[0] if found else None, "at": time()}))
+        except OSError:
+            pass
 
     def image(self, slug, path):
         """An SVG or PNG at path, following symlinks inside the repository."""

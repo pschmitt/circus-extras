@@ -175,14 +175,20 @@ function jobsetInfo(projectId, name, node = el("span", "jobset-ref", name)) {
 }
 
 // A repository's logo from GitHub (.github/logo.svg and the like), over a lettered placeholder.
-const logoState = new Map();  // slug -> "ok" | "missing"
+const logoState = new Map();  // slug -> "ok" | time (ms) the logo last failed to load
+const LOGO_RETRY = 5 * 60 * 1000;
+
+function logoMissing(slug) {
+  const state = logoState.get(slug);
+  return typeof state === "number" && Date.now() - state < LOGO_RETRY;
+}
 
 function repoLogo(repo, size = "") {
   const node = el("span", `repo-logo ${size}`.trim(), (repo.name || "?").replace(/^[^A-Za-z0-9]+/, "").charAt(0).toUpperCase() || "?");
   node.setAttribute("aria-hidden", "true");
   node.style.setProperty("--hue", prefixHue(repo.name || ""));
   const slug = githubSlug(repo.url || "");
-  if (!slug || logoState.get(slug) === "missing") return node;
+  if (!slug || logoMissing(slug)) return node;
   const image = el("img");
   image.alt = "";
   image.decoding = "async";
@@ -190,7 +196,8 @@ function repoLogo(repo, size = "") {
   image.src = `/board/logo?repo=${encodeURIComponent(slug)}`;
   if (logoState.get(slug) === "ok") node.classList.add("has-logo");
   image.addEventListener("load", () => { logoState.set(slug, "ok"); node.classList.add("has-logo"); });
-  image.addEventListener("error", () => { logoState.set(slug, "missing"); image.remove(); });
+  // A failure (no logo, or the dashboard was still starting) is retried after a while.
+  image.addEventListener("error", () => { logoState.set(slug, Date.now()); image.remove(); });
   node.append(image);
   return node;
 }
@@ -1009,11 +1016,11 @@ function shownEvaluations() {
 /* ---------- evaluation list filter ---------- */
 
 const EVAL_SHOW = [
-  ["all", "All evaluations"],
-  ["evaluating", "Evaluating"],
-  ["building", "Building"],
-  ["finished", "Finished"],
-  ["failed", "Failed"],
+  ["all", "All evaluations", "all"],
+  ["evaluating", "Evaluating", "eval"],
+  ["building", "Building", "run"],
+  ["finished", "Finished", "ok"],
+  ["failed", "Failed", "fail"],
 ];
 
 function loadEvalFilter() {
@@ -1087,19 +1094,35 @@ filterMenu.setAttribute("aria-label", "Filter evaluations");
 document.body.append(filterMenu);
 
 function renderFilterMenu() {
-  const hide = el("label", "filter-option");
+  // Counts of the evaluations loaded, so each choice says what it would show.
+  const groups = groupEvaluations(shownEvaluations());
+  const visible = view.listFilter.hideSuperseded ? groups.filter(group => !superseded(group)) : groups;
+  const count = {
+    all: visible.length,
+    evaluating: visible.filter(group => groupPhase(group) === "evaluating").length,
+    building: visible.filter(group => groupPhase(group) === "building" && !superseded(group)).length,
+    finished: visible.filter(group => groupPhase(group) === "finished" && !superseded(group)).length,
+    failed: visible.filter(failedGroup).length,
+  };
+  const title = el("div", "filter-title", "Filter evaluations");
+  const hide = el("label", "filter-toggle");
   const box = el("input");
   box.type = "checkbox";
+  box.setAttribute("role", "switch");
   box.checked = view.listFilter.hideSuperseded;
   box.addEventListener("change", () => {
     view.listFilter.hideSuperseded = box.checked;
     saveEvalFilter();
+    renderFilterMenu();
     render();
   });
-  hide.append(box, "Hide superseded");
+  const text = el("span", "filter-toggle-text");
+  text.append(el("span", null, "Hide superseded"), el("small", null, `replaced by a newer push · ${groups.filter(superseded).length}`));
+  hide.append(text, box);
   const heading = el("div", "filter-heading", "Show");
-  const options = EVAL_SHOW.map(([key, label]) => {
-    const option = el("label", "filter-option");
+  const options = EVAL_SHOW.map(([key, label, tone]) => {
+    const option = el("label", "filter-choice");
+    option.dataset.tone = tone;
     const radio = el("input");
     radio.type = "radio";
     radio.name = "eval-show";
@@ -1108,9 +1131,10 @@ function renderFilterMenu() {
     radio.addEventListener("change", () => {
       view.listFilter.show = key;
       saveEvalFilter();
+      renderFilterMenu();
       render();
     });
-    option.append(radio, label);
+    option.append(radio, el("span", "filter-mark"), el("span", "filter-label", label), el("span", "filter-count", String(count[key])));
     return option;
   });
   const reset = el("button", "filter-reset", "Clear filters");
@@ -1122,7 +1146,7 @@ function renderFilterMenu() {
     renderFilterMenu();
     render();
   });
-  filterMenu.replaceChildren(hide, heading, ...options, reset);
+  filterMenu.replaceChildren(title, hide, heading, ...options, reset);
 }
 
 function openFilterMenu(button) {
@@ -2109,7 +2133,11 @@ function logMeta(job, owner) {
     parts.push(commit, " ", repoInfo(withLogo(link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"), owner.project, owner.repo_url), owner.project_id));
     if (owner.jobset) parts.push(" · ", jobsetInfo(owner.project_id, owner.jobset));
   }
-  parts.push(` · ${STATE_LABEL[job.state]}`);
+  // The state is the dot's colour (and its title), not repeated here.
+  const dot = $("#log-dot");
+  dot.title = STATE_LABEL[job.state] || job.state;
+  dot.setAttribute("aria-label", dot.title);
+  dot.removeAttribute("aria-hidden");
   const duration = el("span");
   if (job.state === "run" && job.started) ticker(duration, job.started);
   else if (job.started) duration.textContent = human(jobDuration(job));

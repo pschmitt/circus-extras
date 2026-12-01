@@ -594,8 +594,15 @@ in
                 ++ lib.optional (cfg.circusLogs.group != null) cfg.circusLogs.group
                 ++ lib.optional statuses.enable statuses.tokenGroup;
               LoadCredential = credentials ++ lib.optional (cfg.bumpKeyFile != null) "bump:${cfg.bumpKeyFile}";
+              # Repository logos survive restarts here.
+              CacheDirectory = "circus-extras";
+              CacheDirectoryMode = "0700";
               ExecStart = command cfg.port (
-                lib.optionals (cfg.effectsDirectory != null) [
+                [
+                  "--logo-cache-dir"
+                  "%C/circus-extras/logos"
+                ]
+                ++ lib.optionals (cfg.effectsDirectory != null) [
                   "--effects-directory"
                   cfg.effectsDirectory
                 ]
