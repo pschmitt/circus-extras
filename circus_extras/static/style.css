@@ -267,7 +267,9 @@ a.with-logo, a.with-logo:hover { text-decoration: none; }
 a.with-logo:hover .logo-label { text-decoration: underline; }
 .eval.clickable { cursor: pointer; }
 .eval.clickable :is(input, .eval-filter, pre, .tip-message) { cursor: auto; }
-.with-logo { display: inline-flex; align-items: center; gap: 0.4em; white-space: nowrap; vertical-align: middle; max-width: 100%; }
+.with-logo { display: inline-flex; align-items: center; gap: 0.4em; white-space: nowrap; vertical-align: baseline; max-width: 100%; }
+/* The name, not the logo, gives the row its baseline, so it lines up with the text next to it. */
+.with-logo > .logo-label { align-self: baseline; }
 .tip-repo { display: flex; align-items: center; gap: 10px; }
 .title-repo { color: var(--muted); text-decoration: none; }
 .title-repo:hover { text-decoration: underline; }
