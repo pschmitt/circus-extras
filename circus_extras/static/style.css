@@ -319,7 +319,7 @@ a.with-logo:hover .logo-label { text-decoration: underline; }
 .tip-repo { display: flex; align-items: center; gap: 10px; }
 .title-repo { color: var(--muted); text-decoration: none; }
 .title-repo:hover { text-decoration: underline; }
-.repo-name { font: 600 0.8125rem var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
+.repo-name { padding-left: 7px; /* the .sha pill's inner padding, so the name lines up with the commit id text */ font: 600 0.8125rem var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .repo-sub { font-size: 0.75rem; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metric { display: flex; flex-direction: column; align-items: flex-end; }
