@@ -272,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query)
                 limit = min(EFFECT_RUNS_MAX, max(1, int(query.get("limit", [str(EFFECT_RUNS)])[0] or EFFECT_RUNS)))
                 self.json(recent_effects(self.options.effects_directory, limit, query.get("repository", [None])[0]))
+            elif path == "/board/logo":
+                self.logo(parse_qs(url.query).get("repo", [""])[0])
             elif path in {"/board/commit", "/board/pr", "/board/branch"}:
                 self.forge_details(path, parse_qs(url.query))
             elif (match := BUILD_LINK.fullmatch(path)):
@@ -343,6 +345,31 @@ class Handler(BaseHTTPRequestHandler):
         slugs = {github_slug(url) for url in urls}
         slugs.update(run["repository"] for run in all_effects(self.options.effects_directory))
         return {slug.lower() for slug in slugs if slug}
+
+    def logo(self, slug):
+        """A repository's logo from GitHub, for repositories on this dashboard only."""
+        if not SLUG.fullmatch(slug):
+            self.send_error(400)
+            return
+        if self.options.user_sessions:
+            self.circus.get("/builds", limit=1, cookie=self.dashboard_cookie())
+        found = self.forge.logo(slug) if slug.lower() in self.known_repositories() else None
+        if found is None:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.end_headers()
+            return
+        content_type, body = found
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, max-age=21600")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # An SVG from a repository must never run as a page of this origin.
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+        self.end_headers()
+        self.wfile.write(body)
 
     def forge_details(self, path, query):
         """A commit's, branch's or pull request's details from GitHub, for repositories on this dashboard only."""

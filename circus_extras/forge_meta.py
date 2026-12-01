@@ -16,6 +16,12 @@ SLUG = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 SHA = re.compile(r"[0-9a-f]{7,64}")
 BRANCH = re.compile(r"(?!.*\.\.)(?!/)[A-Za-z0-9._/+-]{1,200}(?<!/)")
 BRANCH_TTL = 60     # seconds a branch's head is reused
+# Where a repository keeps its logo: .github/ first, the convention we settle on, then the
+# places some repositories already use.
+LOGO_PATHS = (".github/logo.svg", ".github/logo.png", "assets/logo.svg", "assets/logo.png",
+              "docs/logo.svg", "docs/logo.png")
+LOGO_TTL = 6 * 3600
+LOGO_LIMIT = 512 * 1024
 
 
 def github_slug(repository):
@@ -111,19 +117,20 @@ class ForgeMeta:
         self.lock = Lock()
         self.cache = OrderedDict()   # key -> (time, ttl, value or None)
 
-    def cached(self, key, ttl, fetch):
+    def cached(self, key, ttl, fetch, missing=MISSING_TTL):
         with self.lock:
             entry = self.cache.get(key)
             if entry and (entry[1] is None or monotonic() - entry[0] < entry[1]):
                 self.cache.move_to_end(key)
                 return entry[2]
         try:
-            value, keep = fetch(), ttl
+            value = fetch()
+            keep = ttl if value is not None else missing
         except HTTPError as error:
             error.close()
             if error.code not in {404, 422}:
                 raise
-            value, keep = None, MISSING_TTL
+            value, keep = None, missing
         with self.lock:
             self.cache[key] = (monotonic(), keep, value)
             while len(self.cache) > COMMIT_CACHE:
@@ -145,6 +152,22 @@ class ForgeMeta:
                 pulls = []
             return branch_details(data, pulls)
         return self.cached(("branch", slug, name), BRANCH_TTL, fetch)
+
+    def logo(self, slug):
+        """(content type, bytes) of the repository's logo, or None."""
+        def fetch():
+            for path in LOGO_PATHS:
+                try:
+                    body = self.github.raw(slug, path, LOGO_LIMIT)
+                except HTTPError as error:
+                    error.close()
+                    if error.code != 404:
+                        raise
+                    continue
+                if body:
+                    return ("image/svg+xml" if path.endswith(".svg") else "image/png", body)
+            return None
+        return self.cached(("logo", slug), LOGO_TTL, fetch, missing=LOGO_TTL)
 
     def pull(self, slug, number):
         return self.cached(("pull", slug, number), PULL_TTL,

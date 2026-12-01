@@ -148,6 +148,27 @@ function jobsetInfo(projectId, name, node = el("span", "jobset-ref", name)) {
   return node;
 }
 
+// A repository's logo from GitHub (.github/logo.svg and the like), over a lettered placeholder.
+const logoState = new Map();  // slug -> "ok" | "missing"
+
+function repoLogo(repo) {
+  const node = el("span", "repo-logo", (repo.name || "?").replace(/^[^A-Za-z0-9]+/, "").charAt(0).toUpperCase() || "?");
+  node.setAttribute("aria-hidden", "true");
+  node.style.setProperty("--hue", prefixHue(repo.name || ""));
+  const slug = githubSlug(repo.url || "");
+  if (!slug || logoState.get(slug) === "missing") return node;
+  const image = el("img");
+  image.alt = "";
+  image.decoding = "async";
+  image.loading = "lazy";
+  image.src = `/board/logo?repo=${encodeURIComponent(slug)}`;
+  if (logoState.get(slug) === "ok") node.classList.add("has-logo");
+  image.addEventListener("load", () => { logoState.set(slug, "ok"); node.classList.add("has-logo"); });
+  image.addEventListener("error", () => { logoState.set(slug, "missing"); image.remove(); });
+  node.append(image);
+  return node;
+}
+
 function jobsetList(group) {
   const node = el("span", "jobsets");
   group.evaluations.map(row => row.jobset).filter(Boolean).forEach((name, index) => {
@@ -451,7 +472,9 @@ function renderRepos(repos) {
       sub.append(external(site.base, "plain", /gitlab/.test(site.base) ? "GitLab ↗" : "GitHub ↗"));
     }
     id.append(name, sub);
-    row.append(id, bars, median, rate);
+    const ident = el("span", "repo-ident");
+    ident.append(repoLogo(repo), id);
+    row.append(ident, bars, median, rate);
     row.addEventListener("click", event => {
       if (!event.target.closest("a") && !getSelection()?.toString()) location.hash = `#repo/${repo.id}`;
     });

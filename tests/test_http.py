@@ -174,6 +174,7 @@ class EffectsAndForgeTests(unittest.TestCase):
             commit=lambda slug, sha: {"sha": sha, "slug": slug},
             pull=lambda slug, number: None,
             branch=lambda slug, name: {"name": name},
+            logo=lambda slug: ("image/png", b"PNG") if slug == "o/one" else None,
         )
         saved = main.FORGES.get(None)
         main.FORGES[None] = forge
@@ -214,6 +215,14 @@ class EffectsAndForgeTests(unittest.TestCase):
         self.assertEqual(self.status("/board/commit?repo=o/one&sha=nothex"), 400)
         self.assertEqual(self.status("/board/pr?repo=o/one&number=x"), 400)
         self.assertEqual(self.status("/board/pr?repo=o/one&number=5"), 404)
+
+    def test_logo_only_for_known_repositories(self):
+        with urlopen(self.url + "/board/logo?repo=o/one", timeout=2) as response:
+            self.assertEqual((response.headers["Content-Type"], response.read()), ("image/png", b"PNG"))
+            self.assertIn("sandbox", response.headers["Content-Security-Policy"])
+        self.assertEqual(self.status("/board/logo?repo=o/two"), 404)
+        self.assertEqual(self.status("/board/logo?repo=someone/else"), 404)
+        self.assertEqual(self.status("/board/logo?repo=bad"), 400)
 
     def test_branch_details_validate_the_name(self):
         self.assertEqual(self.get("/board/branch?repo=o/one&name=feature/x"), {"name": "feature/x"})

@@ -13,6 +13,17 @@ class GitHub:
         self.api_version = api_version
         self.opener = build_opener(NoRedirects())
 
+    def raw(self, repo, path, limit):
+        """A file of the default branch, as bytes; None when it is larger than limit."""
+        url = f"https://api.github.com/repos/{repo}/contents/{path}"
+        headers = {"Accept": "application/vnd.github.raw", "X-GitHub-Api-Version": self.api_version,
+                   "User-Agent": "circus-extras"}
+        if self.token_file is not None:
+            headers["Authorization"] = "Bearer " + self.token_file.read_text().strip()
+        with self.opener.open(Request(url, None, headers), timeout=15) as response:
+            body = response.read(limit + 1)
+            return body if len(body) <= limit else None
+
     def request(self, repo, path, method="GET", body=None, **query):
         url = f"https://api.github.com/repos/{repo}/{path}"
         if query:

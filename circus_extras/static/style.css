@@ -255,6 +255,11 @@ button.cell:hover { transform: scale(1.25); }
 .repo:hover, .repo[aria-pressed="true"] { background: var(--raised); }
 .repo { cursor: pointer; }
 .repo-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.repo-ident { min-width: 0; display: flex; align-items: center; gap: 12px; }
+.repo-logo { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; overflow: hidden; font: 700 0.875rem var(--sans); color: hsl(var(--hue, 210) 60% 78%); background: hsl(var(--hue, 210) 30% 20%); border: 1px solid hsl(var(--hue, 210) 30% 28%); }
+.repo-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 3px; opacity: 0; transition: opacity .15s; }
+.repo-logo.has-logo { color: transparent; background: var(--raised); border-color: var(--rule); }
+.repo-logo.has-logo img { opacity: 1; transition: none; }
 .repo-name { font: 600 0.8125rem var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .repo-sub { font-size: 0.75rem; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

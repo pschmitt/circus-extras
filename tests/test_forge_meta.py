@@ -10,6 +10,13 @@ class FakeGitHub:
         self.answers = answers
         self.calls = []
 
+    def raw(self, repo, path, limit):
+        self.calls.append((repo, path))
+        answer = self.answers.get(path, 404)
+        if isinstance(answer, int):
+            raise HTTPError("https://api.github.com", answer, "nope", {}, BytesIO())
+        return answer
+
     def request(self, repo, path, **query):
         self.calls.append((repo, path))
         answer = self.answers[path]
@@ -94,3 +101,20 @@ class BranchTests(unittest.TestCase):
         self.assertTrue(branch["protected"])
         self.assertTrue(branch["verified"])
         self.assertEqual(branch["pulls"], [{"number": 7, "title": "Add x", "draft": False}])
+
+
+class LogoTests(unittest.TestCase):
+    def test_first_logo_path_that_exists_wins_and_is_cached(self):
+        github = FakeGitHub({"assets/logo.svg": b"<svg/>"})
+        meta = ForgeMeta(github)
+        self.assertEqual(meta.logo("o/r"), ("image/svg+xml", b"<svg/>"))
+        self.assertEqual(meta.logo("o/r"), ("image/svg+xml", b"<svg/>"))
+        self.assertEqual([path for _, path in github.calls], [".github/logo.svg", ".github/logo.png", "assets/logo.svg"])
+
+    def test_no_logo_is_remembered(self):
+        github = FakeGitHub({})
+        meta = ForgeMeta(github)
+        self.assertIsNone(meta.logo("o/r"))
+        calls = len(github.calls)
+        self.assertIsNone(meta.logo("o/r"))
+        self.assertEqual(len(github.calls), calls)
