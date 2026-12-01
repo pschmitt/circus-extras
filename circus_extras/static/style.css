@@ -247,7 +247,11 @@ button.cell:hover { transform: scale(1.25); }
 .log-names > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #log-job { font-size: 0.75rem; font-weight: 500; }
 .log-pick { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; align-self: flex-start; padding: 1px 4px; margin: -1px -4px; border-radius: 5px; color: inherit; cursor: pointer; }
-.log-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-pick > span { display: flex; min-width: 0; white-space: nowrap; }
+/* Middle ellipsis: the head (a derivation's hash) shrinks first, the readable tail stays. */
+.middle { display: flex; min-width: 0; white-space: nowrap; }
+.middle .mid-head { flex: 0 1 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; }
+.middle .mid-tail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .log-pick svg { flex: none; width: 13px; height: 13px; fill: none; stroke: var(--muted); stroke-width: 2; }
 .log-pick:hover, .log-pick[aria-expanded="true"] { background: rgba(255, 255, 255, .06); }
 .log-pick:disabled { cursor: default; background: none; }
@@ -477,6 +481,8 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur
 .tip-row .ref { font-size: 0.6875rem; }
 .pill.verified { cursor: help; }
 /* The commit pill in small print (log header, repository rows, hover cards). */
+#log-meta { display: flex; align-items: center; gap: 0 0.35em; min-width: 0; white-space: nowrap; overflow: hidden; }
+#log-meta > * { flex: none; }
 .repo-sub .sha, #log-meta .sha, .tip-row .sha, .tip-pills .sha, .tip-name .sha { font-size: 0.6875rem; padding: 1px 5px; }
 .tip-repo-name { font: 600 0.8125rem var(--sans); color: var(--ink-strong); }
 .pill { align-self: flex-start; font: 600 0.6875rem var(--mono); padding: 1px 8px; border-radius: 999px; background: var(--rule-soft); color: var(--muted); white-space: nowrap; }

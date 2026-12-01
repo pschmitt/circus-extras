@@ -861,6 +861,7 @@ function renderScope() {
     const mark = el("span", option.id && !String(option.id).startsWith("all:") ? `mark s-${option.result}` : "mark all");
     const name = el("span", "scope-name", option.name);
     if (option.url) withLogo(name, option.name, option.url);
+    if (scope.anchor === "log-job") middleText(name, option.name);
     const meta = el("span", "scope-meta");
     if (option.id) meta.append([option.owner, option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
     if (scope.anchor === "log-job") item.classList.add("build-item");
@@ -887,9 +888,11 @@ function placeScope() {
   const button = scopeAnchor();
   if (!button) return closeScope();
   const box = button.getBoundingClientRect();
-  const width = Math.min(380, innerWidth - 16);
+  // The build picker spans the log pane: derivation names are long.
+  const pane = scope.anchor === "log-job" ? logSection.getBoundingClientRect() : null;
+  const width = Math.min(pane ? Math.max(380, pane.width) : 380, innerWidth - 16);
   scopeMenu.style.width = `${width}px`;
-  scopeMenu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+  scopeMenu.style.left = `${Math.max(8, Math.min(pane ? pane.left : box.left, innerWidth - width - 8))}px`;
   scopeMenu.style.top = `${box.bottom + 6}px`;
   button.setAttribute("aria-expanded", "true");
 }
@@ -1144,6 +1147,28 @@ document.addEventListener("keydown", event => {
 });
 addEventListener("scroll", () => { filterMenu.hidden = true; }, {passive: true});
 
+// Cards whose data did not change are reused instead of rebuilt (hundreds of squares each).
+const cardCache = new Map();   // group key -> {signature, node}
+
+function cachedCard(group, effects, target) {
+  const signature = JSON.stringify([
+    group, effects[group.commit] ?? null, group.jobs.some(job => job.id === target?.id) ? target.id : null,
+    loggedGroupKey(target) === group.key,
+    view.cardFilters.get(group.key) ?? "", view.cardFilterOpen.has(group.key), ago(group.time),
+    subjectOf(group).text, (view.data?.jobsets || []).length,
+  ]);
+  const cached = cardCache.get(group.key);
+  if (cached?.signature === signature) return cached.node;
+  const node = groupCard(group, effects, {target});
+  cardCache.set(group.key, {signature, node});
+  return node;
+}
+
+function pruneCards(groups) {
+  const keep = new Set(groups.map(group => group.key));
+  for (const key of cardCache.keys()) if (!keep.has(key)) cardCache.delete(key);
+}
+
 function renderBoard() {
   // A repository's view loads its own recent evaluations; the live list only covers the newest ones.
   // Refresh a repository's own list every 15 s while only its first page is shown.
@@ -1155,7 +1180,8 @@ function renderBoard() {
   $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories", undefined, repo), filterButton());
   const target = currentTarget();
   const effects = {...(view.older.effects || {}), ...(view.data.effects || {})};
-  const cards = groups.map(group => groupCard(group, effects, {target}));
+  const cards = groups.map(group => cachedCard(group, effects, target));
+  pruneCards(groups);
   const page = view.older.key === olderKey() ? view.older : null;
   const loadingRepo = view.repo && page?.loading && !cards.length;
   const more = el("div", "load-more");
@@ -1635,7 +1661,11 @@ function markNav() {
   const current = currentPage();
   const changed = document.body.dataset.page !== current;
   document.body.dataset.page = current;
-  if (changed && current === "effects" && view.data) renderEffects();
+  if (changed && view.data) {
+    if (current === "effects") renderEffects();
+    else if (current === "repos") renderRepos(view.data.repos);
+    else if (current === "workers") renderWorkers(view.data.workers);
+  }
   for (const anchor of document.querySelectorAll(".nav a")) {
     if (anchor.dataset.nav === current) anchor.setAttribute("aria-current", "page");
     else anchor.removeAttribute("aria-current");
@@ -1721,12 +1751,15 @@ function renderPage() {
   if (!scopeMenu.hidden) renderScope();
   indexJobs();
   renderTotals(data.totals);
-  renderRepos(data.repos);
-  if (view.evalId) renderDetail();
+  // Only the page on screen: the board updates every few seconds, and rebuilding the
+  // hidden pages too made Firefox stall. markNav draws a page when it is opened.
+  const page = currentPage();
+  if (page === "repos") renderRepos(data.repos);
+  else if (page === "workers") renderWorkers(data.workers);
+  else if (page === "effects") renderEffects();
+  else if (view.evalId) renderDetail();
   else if (view.jobsFilter) renderJobs();
   else renderBoard();
-  renderWorkers(data.workers);
-  renderEffects();
   markNav();
   syncLog();
   refreshTip();
@@ -1837,6 +1870,7 @@ async function offerRootLog(job) {
   banner.append(el("strong", null, "This build never ran"), ` — ${dependency} failed first, so it has no log of its own.`);
   if (!root.job) {
     banner.append(el("br"), `The failing dependency${root.name ? ` (${root.name})` : ""} is not part of this evaluation's jobs.`);
+    flushLines();
     logBody.prepend(banner);
     return;
   }
@@ -1900,36 +1934,74 @@ function statusLines(lines, label = null) {
   appendLines(lines, label, true);
 }
 
+// Lines are queued and written once per frame: a live stream sends many small messages,
+// and writing each one forced a layout of the whole log (Firefox stalled, maximized most).
+let pendingLines = [];
+let pendingCount = 0;
+let flushQueued = false;
+
 function appendLines(lines, label = null, status = false) {
   lines = lines.map(readable).filter(line => line != null && line !== "");
+  if (!lines.length) return;
+  pendingLines.push({lines, label, status});
+  pendingCount += lines.length;
+  // A hidden tab runs no frames: keep only what the log could show anyway.
+  while (pendingCount > MAX_LOG_LINES && pendingLines.length > 1) pendingCount -= pendingLines.shift().lines.length;
+  if (!flushQueued) {
+    flushQueued = true;
+    requestAnimationFrame(flushLines);
+  }
+}
+
+function flushLines() {
+  flushQueued = false;
+  if (!pendingLines.length) return;
+  const batch = pendingLines;
+  pendingLines = [];
+  pendingCount = 0;
   const atEnd = logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 24;
   const cursor = logBody.querySelector(".cursor");
   const fragment = document.createDocumentFragment();
-  for (const text of lines) {
-    if (label) {
-      const prefix = el("span", "log-prefix", label);
-      prefix.style.color = `hsl(${prefixHue(label)} 60% 68%)`;
-      fragment.append(prefix, " ");
+  for (const {lines, label, status} of batch) {
+    for (const text of lines.slice(-MAX_LOG_LINES)) {
+      if (label) {
+        const prefix = el("span", "log-prefix", label);
+        prefix.style.color = `hsl(${prefixHue(label)} 60% 68%)`;
+        fragment.append(prefix, " ");
+      }
+      fragment.append(el("span", status ? "l-status" : lineClass(text), text), "\n");
+      view.log.lines++;
     }
-    fragment.append(el("span", status ? "l-status" : lineClass(text), text), "\n");
-    view.log.lines++;
   }
   logBody.insertBefore(fragment, cursor);
-  while (view.log.lines > MAX_LOG_LINES && logBody.firstChild && logBody.firstChild !== cursor) {
-    // Drop one whole line: everything up to and including its newline.
-    let node = logBody.firstChild;
-    while (node && node !== cursor && !(node.nodeType === Node.TEXT_NODE && node.data.endsWith("\n"))) {
-      const next = node.nextSibling;
-      node.remove();
-      node = next;
-    }
-    node?.nodeType === Node.TEXT_NODE && node.remove();
-    view.log.lines--;
-  }
+  trimLog(cursor);
   if (atEnd) logBody.scrollTop = logBody.scrollHeight;
 }
 
+// Drop the oldest whole lines beyond MAX_LOG_LINES in one range deletion.
+function trimLog(cursor) {
+  let excess = view.log.lines - MAX_LOG_LINES;
+  if (excess <= 0) return;
+  let node = logBody.firstChild;
+  let last = null;
+  while (node && node !== cursor && excess > 0) {
+    if (node.nodeType === Node.TEXT_NODE && node.data.endsWith("\n")) {
+      excess--;
+      view.log.lines--;
+    }
+    last = node;
+    node = node.nextSibling;
+  }
+  if (!last) return;
+  const range = document.createRange();
+  range.setStartBefore(logBody.firstChild);
+  range.setEndAfter(last);
+  range.deleteContents();
+}
+
 function resetLog(withCursor) {
+  pendingLines = [];   // queued lines belong to the log being replaced
+  pendingCount = 0;
   view.log.stream?.close();
   view.log.stream = null;
   for (const stream of view.log.all?.streams.values() || []) stream.close();
@@ -2025,6 +2097,7 @@ async function offerProducerLog(job) {
   links.append(button);
   if (source.evaluation_id) links.append(link(`#eval/${source.evaluation_id}`, "tip-action", "Its evaluation"));
   note.append(label, links);
+  flushLines();
   logBody.append(note);
 }
 
@@ -2064,7 +2137,7 @@ function syncAll(group) {
   const jobs = group.jobs;
   const counts = {ok: 0, fail: 0, run: 0, queued: 0, skip: 0};
   for (const job of jobs) counts[job.state] = (counts[job.state] || 0) + 1;
-  $("#log-job-name").textContent = "all builds";
+  setJobName("all builds");
   $("#log-job").disabled = jobs.length === 0;
   const meta = [];
   const commit = commitLink(group.commit, group.repo_url);
@@ -2166,7 +2239,7 @@ function timelineLines(group) {
 function syncTimeline(group) {
   const key = `eval:${group.key || group.id}`;
   const rows = group.evaluations || [];
-  $("#log-job-name").textContent = "evaluation";
+  setJobName("evaluation");
   $("#log-job").disabled = true;
   const commit = commitLink(group.commit, group.repo_url);
   $("#log-meta").replaceChildren(commit, " ",
@@ -2251,7 +2324,7 @@ function syncLog() {
     return;
   }
   if (!job) {
-    $("#log-job-name").textContent = "no build yet";
+    setJobName("no build yet");
     pick.disabled = true;
     $("#log-meta").textContent = "";
     $("#log-raw").hidden = true;
@@ -2268,7 +2341,7 @@ function syncLog() {
   }
   view.log.waiting = null;
   const owner = view.jobs.get(job.id)?.evaluation;
-  $("#log-job-name").textContent = job.name;
+  setJobName(job.name);
   logMeta(job, owner);
   dot.dataset.state = job.state;
   // A running job that finished keeps its streamed log; anything else reloads.
@@ -2313,7 +2386,10 @@ function fitLog() {
   }
   const top = Math.max(0, logSection.getBoundingClientRect().top);
   const atEnd = logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 24;
-  logSection.style.height = `${Math.max(420, innerHeight - top - 16)}px`;
+  const height = Math.max(420, Math.round(innerHeight - top - 16));
+  // Only a real change: a new height can resize the page, which measures again.
+  if (Math.abs(height - logSection.offsetHeight) < 2) return;
+  logSection.style.height = `${height}px`;
   if (atEnd) logBody.scrollTop = logBody.scrollHeight;
 }
 addEventListener("scroll", () => requestAnimationFrame(fitLog), {passive: true});
@@ -2339,6 +2415,21 @@ $("#log-max").addEventListener("click", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && logSection.classList.contains("maximized") && tip.hidden) setMaximized(false);
 });
+
+// A long build name shortens in the middle: a derivation's hash goes, its name stays.
+function middleText(node, text) {
+  text = String(text);
+  node.title = text;
+  node.classList.add("middle");
+  const drv = text.match(/^((?:drv:)?[0-9a-z]{32})(-.+)$/);
+  const cut = drv ? drv[1].length : Math.max(0, text.length - 24);
+  node.replaceChildren(el("span", "mid-head", text.slice(0, cut)), el("span", "mid-tail", text.slice(cut)));
+  return node;
+}
+
+function setJobName(text) {
+  middleText($("#log-job-name"), text);
+}
 
 // "live" in the log footer while a log streams in.
 function syncLive() {
