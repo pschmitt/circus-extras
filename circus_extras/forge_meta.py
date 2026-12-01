@@ -1,6 +1,7 @@
 """Commit and pull request details from GitHub for the dashboard's hover cards."""
 
 from collections import OrderedDict
+import posixpath
 import re
 from threading import Lock
 from time import monotonic
@@ -22,6 +23,31 @@ LOGO_PATHS = (".github/logo.svg", ".github/logo.png", "assets/logo.svg", "assets
               "docs/logo.svg", "docs/logo.png")
 LOGO_TTL = 6 * 3600
 LOGO_LIMIT = 512 * 1024
+LOGO_HOPS = 4       # symlinks followed from one logo path
+
+
+def image_type(body):
+    """The content type of a PNG or SVG file, or None for anything else."""
+    if body.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    head = body[:2048].lstrip().lower()
+    if head.startswith((b"<svg", b"<?xml", b"<!--", b"<!doctype svg")) and b"<svg" in body[:65536].lower():
+        return "image/svg+xml"
+    return None
+
+
+def symlink_target(path, body):
+    """The repository path a symlink at path points to, or None when body is no such link."""
+    try:
+        target = body.decode().strip()
+    except UnicodeDecodeError:
+        return None
+    if not target or len(target) > 300 or "\n" in target or target.startswith("/"):
+        return None
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    if resolved.startswith("../") or resolved == ".." or not resolved.endswith((".svg", ".png")):
+        return None
+    return resolved
 
 
 def github_slug(repository):
@@ -157,17 +183,33 @@ class ForgeMeta:
         """(content type, bytes) of the repository's logo, or None."""
         def fetch():
             for path in LOGO_PATHS:
-                try:
-                    body = self.github.raw(slug, path, LOGO_LIMIT)
-                except HTTPError as error:
-                    error.close()
-                    if error.code != 404:
-                        raise
-                    continue
-                if body:
-                    return ("image/svg+xml" if path.endswith(".svg") else "image/png", body)
+                found = self.image(slug, path)
+                if found:
+                    return found
             return None
         return self.cached(("logo", slug), LOGO_TTL, fetch, missing=LOGO_TTL)
+
+    def image(self, slug, path):
+        """An SVG or PNG at path, following symlinks inside the repository."""
+        for _ in range(LOGO_HOPS):
+            try:
+                body = self.github.raw(slug, path, LOGO_LIMIT)
+            except HTTPError as error:
+                error.close()
+                if error.code != 404:
+                    raise
+                return None
+            if not body:
+                return None
+            kind = image_type(body)
+            if kind:
+                return kind, body
+            # GitHub can answer a symlink with its target path instead of the file.
+            target = symlink_target(path, body)
+            if target is None:
+                return None
+            path = target
+        return None
 
     def pull(self, slug, number):
         return self.cached(("pull", slug, number), PULL_TTL,

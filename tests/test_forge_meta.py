@@ -105,7 +105,7 @@ class BranchTests(unittest.TestCase):
 
 class LogoTests(unittest.TestCase):
     def test_first_logo_path_that_exists_wins_and_is_cached(self):
-        github = FakeGitHub({"assets/logo.svg": b"<svg/>"})
+        github = FakeGitHub({"assets/logo.svg": b"<svg/>", ".github/logo.png": b"not an image"})
         meta = ForgeMeta(github)
         self.assertEqual(meta.logo("o/r"), ("image/svg+xml", b"<svg/>"))
         self.assertEqual(meta.logo("o/r"), ("image/svg+xml", b"<svg/>"))
@@ -118,3 +118,11 @@ class LogoTests(unittest.TestCase):
         calls = len(github.calls)
         self.assertIsNone(meta.logo("o/r"))
         self.assertEqual(len(github.calls), calls)
+
+    def test_symlinked_logo_is_followed_inside_the_repository(self):
+        github = FakeGitHub({".github/logo.svg": b"../art/logo.svg", "art/logo.svg": b"<?xml version='1.0'?><svg/>"})
+        self.assertEqual(ForgeMeta(github).logo("o/r")[0], "image/svg+xml")
+
+    def test_symlink_out_of_the_repository_is_ignored(self):
+        github = FakeGitHub({".github/logo.svg": b"../../etc/logo.svg", ".github/logo.png": b"\x89PNG\r\n\x1a\nrest"})
+        self.assertEqual(ForgeMeta(github).logo("o/r"), ("image/png", b"\x89PNG\r\n\x1a\nrest"))
