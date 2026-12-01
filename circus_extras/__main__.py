@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from threading import Thread
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
@@ -695,12 +696,18 @@ def warm_logos(board, forge, effects_directory):
         except (OSError, ValueError):
             slugs = set()
         now = monotonic()
-        for slug in sorted(slug for slug in slugs if now - done.get(slug, -1e9) > 12 * 3600):
+        due = sorted(slug for slug in slugs if now - done.get(slug, -1e9) > 12 * 3600)
+        failed = 0
+        for slug in due:
             try:
                 forge.logo(slug)
-            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
+            except Exception as error:   # noqa: BLE001 - a thread must not die of one repository
+                failed += 1
+                print(f"logo warm-up: {slug}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
                 continue
             done[slug] = now
+        if due:
+            print(f"logo warm-up: {len(due) - failed} of {len(due)} repositories loaded", file=sys.stderr, flush=True)
         sleep(15 if not slugs else 600)
 
 
