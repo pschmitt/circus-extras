@@ -604,7 +604,12 @@ function effectChips(effects) {
 function evaluationNote(evaluation) {
   if (evaluation.status === "pending" || evaluation.status === "running") {
     const done = evaluation.attrs_total ? ` · ${evaluation.attrs_done || 0}/${evaluation.attrs_total} attributes` : "";
-    return el("span", "eval-note", `evaluating${done}`);
+    const note = el("span", "eval-note");
+    const word = el("span", "working", "evaluating");
+    // Cards are rebuilt on every update: start the dots in step with the clock so they keep going.
+    word.style.setProperty("--phase", `-${Date.now() % 1400}ms`);
+    note.append(word, done);
+    return note;
   }
   if (evaluation.status === "cancelled" && !evaluation.error) return el("span", "eval-note", "cancelled · superseded by a newer push");
   if (evaluation.error) {
