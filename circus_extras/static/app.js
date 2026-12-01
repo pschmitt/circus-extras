@@ -41,7 +41,7 @@ function rootFailure(job, evaluation) {
 const FILTERS = [["all", "all"], ["fail", "failed"], ["run", "running"], ["queued", "queued"], ["ok", "succeeded"], ["skip", "cancelled"]];
 
 const view = {
-  rateRan: (() => { try { return !!localStorage.getItem("rate-ran"); } catch { return false; } })(),
+  rateRan: (() => { try { return localStorage.getItem("rate-mode") !== "all"; } catch { return true; } })(),
   data: null,
   jobs: new Map(),        // build id -> {job, evaluation}
   runs: new Map(),        // evaluation id -> repo run (history bars)
@@ -510,8 +510,8 @@ async function loadDetail(id) {
 
 /* ---------- board rendering ---------- */
 
-// The success rate has two readings: against every finished build (cancelled and aborted ones count as
-// misses), or against the builds that really ran to a verdict. A click on the tile flips between them.
+// The success rate has two readings: against the builds that really ran to a verdict (the default), or
+// against every finished build, where cancelled and aborted ones count as misses. A click flips between them.
 function successTile(totals, finished) {
   const skipped = totals.skipped;
   if (view.rateRan && totals.ran_rate != null) {
@@ -528,7 +528,7 @@ function successToggle() {
   tile.title = "Click to switch between counting cancelled builds as failed and ignoring them";
   tile.addEventListener("click", () => {
     view.rateRan = !view.rateRan;
-    try { localStorage.setItem("rate-ran", view.rateRan ? "1" : ""); } catch { /* private mode */ }
+    try { localStorage.setItem("rate-mode", view.rateRan ? "ran" : "all"); } catch { /* private mode */ }
     renderTotals(view.data.totals);
   });
   return tile;
