@@ -2305,6 +2305,22 @@ function tail(id) {
   }
 }
 
+// On wide screens the log pane fills the space from its top edge to the bottom of the window,
+// so its last lines are in view before the page is scrolled far enough for it to stick.
+function fitLog() {
+  if (matchMedia("(max-width: 760px)").matches) {
+    logSection.style.removeProperty("height");
+    return;
+  }
+  const top = Math.max(0, logSection.getBoundingClientRect().top);
+  const atEnd = logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 24;
+  logSection.style.height = `${Math.max(420, innerHeight - top - 16)}px`;
+  if (atEnd) logBody.scrollTop = logBody.scrollHeight;
+}
+addEventListener("scroll", () => requestAnimationFrame(fitLog), {passive: true});
+addEventListener("resize", fitLog);
+requestAnimationFrame(fitLog);
+
 // The phone log dock has three sizes: closed, open and tall.
 const DOCK = ["closed", "open", "tall"];
 
