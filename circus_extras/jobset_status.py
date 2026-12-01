@@ -1,16 +1,22 @@
-"""Post the circus/jobset/<name> commit statuses Circus itself only sends with a static token.
+"""Report Circus jobsets to GitHub: circus/jobset/<name> commit statuses and check runs.
 
 Circus reports a jobset's overall result (evaluation and all of its builds) as the commit
-status circus/jobset/<jobset>, but only through its built-in GitHub channel. With the
-rotating GitHub App token, Circus talks to the Circus Extras webhook instead, which
-forwards per-build statuses, so the jobset statuses never reach GitHub and release gates
-waiting for them hang. This sync computes them the way Circus does and posts them with
-the App token, on a timer, whenever one changes.
+status circus/jobset/<jobset>, but only through its built-in GitHub channel, which needs a
+static token. With the rotating GitHub App token, Circus talks to the Circus Extras
+webhook instead, which forwards per-build statuses, so the jobset statuses never reach
+GitHub and release gates waiting for them hang. This sync computes them the way Circus
+does and posts them with the App token, on a timer, whenever one changes.
+
+With --checks it also keeps one GitHub check run per jobset and commit ("circus / main"),
+pull requests included, with the build counts and the failed and running jobs. Check runs
+show in the Checks tab of commits and pull requests; they need the App's Checks
+permission, and are skipped (with one message per run) while it is missing.
 """
 
 from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -25,6 +31,8 @@ from .github_webhook import repository_slug
 ACTIVE_BUILDS = {"pending", "running"}
 FINAL = {"success", "failure"}
 DESCRIPTION = "Circus jobset evaluation and builds"
+SHOWN_JOBS = 30          # failed and running jobs listed in a check run
+OUTPUT_LIMIT = 60000     # GitHub's limit is 65535 characters per output field
 
 
 def jobset_state(evaluation, builds):
@@ -47,6 +55,67 @@ def jobset_state(evaluation, builds):
     return "failure"
 
 
+def check_run(evaluation, builds, jobset, dashboard_url=None):
+    """The check run body (without head_sha) for an evaluation and its builds."""
+    status = evaluation["status"]
+    counts = {"succeeded": 0, "failed": 0, "running": 0, "pending": 0}
+    for build in builds:
+        kind = build["status"] if build["status"] in counts else "failed"
+        counts[kind] += 1
+    total = len(builds)
+    body = {"name": f"circus / {jobset}", "external_id": evaluation["id"]}
+    if dashboard_url:
+        body["details_url"] = f"{dashboard_url}/#eval/{evaluation['id']}"
+    if evaluation.get("superseded_by"):
+        body.update(status="completed", conclusion="skipped")
+        title = "Superseded by a newer push"
+    elif status == "pending":
+        body["status"] = "queued"
+        title = "Waiting for the evaluator"
+    elif status == "running":
+        body["status"] = "in_progress"
+        done, attrs = evaluation.get("attrs_done"), evaluation.get("attrs_total")
+        title = f"Evaluating · {done or 0}/{attrs} attributes" if attrs else "Evaluating"
+    elif status != "completed" or evaluation.get("error_message"):
+        body.update(status="completed", conclusion="timed_out" if status == "timed_out" else "failure")
+        title = "Evaluation timed out" if status == "timed_out" else "Evaluation failed"
+    elif counts["running"] or counts["pending"]:
+        body["status"] = "in_progress"
+        title = f"{counts['succeeded']}/{total} builds succeeded · {counts['running']} running · {counts['pending']} queued"
+    else:
+        ok = total and counts["succeeded"] == total
+        body.update(status="completed", conclusion="success" if ok else "failure")
+        title = (f"All {total} builds succeeded" if ok else
+                 f"{counts['failed']} of {total} builds failed" if total else "The evaluation produced no builds")
+    summary = [f"**{title}**", ""]
+    if total:
+        summary.append(f"✅ {counts['succeeded']} succeeded · ❌ {counts['failed']} failed · "
+                       f"🔄 {counts['running']} running · ⏳ {counts['pending']} queued")
+    if evaluation.get("error_message"):
+        summary += ["", "```", evaluation["error_message"][:4000], "```"]
+    if dashboard_url:
+        summary += ["", f"[Open the evaluation on the dashboard]({dashboard_url}/#eval/{evaluation['id']})"]
+    text = []
+    for heading, wanted in (("Failed jobs", lambda b: b["status"] not in counts or b["status"] == "failed"),
+                            ("Running jobs", lambda b: b["status"] == "running")):
+        rows = sorted((b for b in builds if wanted(b)), key=lambda b: b.get("job_name") or "")
+        if not rows:
+            continue
+        text += [f"### {heading}", "", "| Job | System | Status |", "| --- | --- | --- |"]
+        for build in rows[:SHOWN_JOBS]:
+            name = (build.get("job_name") or "job").replace("|", "\\|")
+            if dashboard_url and build.get("id"):
+                name = f"[{name}]({dashboard_url}/#build/{build['id']})"
+            text.append(f"| {name} | `{build.get('system') or '?'}` | {build['status'].replace('_', ' ')} |")
+        if len(rows) > SHOWN_JOBS:
+            text.append(f"| … and {len(rows) - SHOWN_JOBS} more | | |")
+        text.append("")
+    body["output"] = {"title": title[:250], "summary": "\n".join(summary)[:OUTPUT_LIMIT]}
+    if text:
+        body["output"]["text"] = "\n".join(text)[:OUTPUT_LIMIT]
+    return body
+
+
 def github_jobsets(circus):
     """Jobset id -> (owner/repo, jobset name) for every project hosted on GitHub."""
     def jobsets_for(project):
@@ -63,10 +132,8 @@ def github_jobsets(circus):
     return result
 
 
-def planned_statuses(circus, horizon, known):
-    """(key, repo, commit, jobset, evaluation id, state) for the newest evaluation of each
-    jobset and commit pushed within horizon. Evaluations whose final status was already
-    posted are skipped without reading their builds."""
+def recent_evaluations(circus, horizon):
+    """(key, repo, jobset, evaluation) for the newest evaluation of each jobset and commit."""
     cutoff = datetime.now(timezone.utc) - horizon
     jobsets = None
     seen = set()
@@ -74,9 +141,7 @@ def planned_statuses(circus, horizon, known):
         date = datetime.fromisoformat(evaluation["evaluation_time"].replace("Z", "+00:00"))
         if date < cutoff:
             break
-        commit = evaluation["commit_hash"]
-        if (evaluation.get("pr_number") or evaluation.get("superseded_by") or evaluation.get("hidden")
-                or not re.fullmatch(r"[0-9a-f]{40}", commit)):
+        if evaluation.get("hidden") or not re.fullmatch(r"[0-9a-f]{40}", evaluation["commit_hash"]):
             continue
         if jobsets is None:
             jobsets = github_jobsets(circus)
@@ -84,42 +149,98 @@ def planned_statuses(circus, horizon, known):
         if owner is None:
             continue
         repo, jobset = owner
-        key = f"{repo}@{commit}/{jobset}"
+        key = f"{repo}@{evaluation['commit_hash']}/{jobset}"
         if key in seen:
             continue                # an older evaluation of the same commit and jobset
         seen.add(key)
-        if known.get(key) in FINAL and evaluation["status"] not in {"pending", "running"}:
-            yield key, repo, commit, jobset, evaluation["id"], known[key]
-            continue
-        builds = list(circus.items("/builds", evaluation_id=evaluation["id"]))
-        state = jobset_state(evaluation, builds)
-        if state is not None:
-            yield key, repo, commit, jobset, evaluation["id"], state
+        yield key, repo, jobset, evaluation
 
 
-def sync(circus, github, state_file, horizon, dashboard_url=None):
+def entry(value):
+    """A state file entry; older files hold the bare status string."""
+    return {"status": value} if isinstance(value, str) else dict(value or {})
+
+
+def digest(body):
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+
+
+class NoChecks(Exception):
+    """The App lacks the Checks permission."""
+
+
+def post_check(github, repo, commit, body, known):
+    """Create or update the check run; returns its id."""
     try:
-        old = json.loads(state_file.read_text())
+        if known.get("check"):
+            github.request(repo, f"check-runs/{known['check']}", "PATCH", body)
+            return known["check"]
+        created = github.request(repo, "check-runs", "POST", {**body, "head_sha": commit})
+        return created["id"]
+    except HTTPError as error:
+        error.close()
+        if error.code == 403:
+            raise NoChecks() from None
+        if error.code == 404 and known.get("check"):
+            known.pop("check")     # deleted on GitHub: create it anew next time
+        raise
+
+
+def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, check_horizon=timedelta(hours=6)):
+    try:
+        old = {key: entry(value) for key, value in json.loads(state_file.read_text()).items()}
     except FileNotFoundError:
         old = {}
     current = {}
     failed = False
-    for key, repo, commit, jobset, evaluation_id, state in planned_statuses(circus, horizon, old):
-        current[key] = state
-        if old.get(key) == state:
+    check_cutoff = datetime.now(timezone.utc) - check_horizon
+    for key, repo, jobset, evaluation in recent_evaluations(circus, horizon):
+        commit = evaluation["commit_hash"]
+        known = old.get(key, {})
+        settled = evaluation["status"] not in {"pending", "running"}
+        # A jobset whose final status (and check) are posted is not read again.
+        recent_enough = datetime.fromisoformat(evaluation["evaluation_time"].replace("Z", "+00:00")) >= check_cutoff
+        checks_done = not checks or known.get("check_final") or not (recent_enough or known.get("check"))
+        if settled and known.get("status") in FINAL and checks_done:
+            current[key] = known
             continue
-        body = {"state": state, "description": DESCRIPTION, "context": f"circus/jobset/{jobset}"}
-        if dashboard_url:
-            body["target_url"] = f"{dashboard_url}/#eval/{evaluation_id}"
-        try:
-            github.request(repo, f"statuses/{commit}", "POST", body)
-        except (OSError, URLError, ValueError, KeyError) as error:
-            if isinstance(error, HTTPError):
-                error.close()
-            print(f"Could not post circus/jobset/{jobset} for {repo}@{commit[:7]}: {type(error).__name__}",
-                  file=sys.stderr)
-            current.pop(key)
-            failed = True
+        builds = list(circus.items("/builds", evaluation_id=evaluation["id"]))
+        record = dict(known)
+        status_wanted = not evaluation.get("pr_number") and not evaluation.get("superseded_by")
+        state = jobset_state(evaluation, builds) if status_wanted else None
+        if state is not None and known.get("status") != state:
+            body = {"state": state, "description": DESCRIPTION, "context": f"circus/jobset/{jobset}"}
+            if dashboard_url:
+                body["target_url"] = f"{dashboard_url}/#eval/{evaluation['id']}"
+            try:
+                github.request(repo, f"statuses/{commit}", "POST", body)
+                record["status"] = state
+            except (OSError, URLError, ValueError, KeyError) as error:
+                if isinstance(error, HTTPError):
+                    error.close()
+                print(f"Could not post circus/jobset/{jobset} for {repo}@{commit[:7]}: {type(error).__name__}",
+                      file=sys.stderr)
+                failed = True
+        # New check runs only for recent pushes, so granting the permission does not
+        # flood older commits; existing ones keep being updated.
+        recent = datetime.fromisoformat(evaluation["evaluation_time"].replace("Z", "+00:00")) >= check_cutoff
+        if checks and (recent or known.get("check")):
+            body = check_run(evaluation, builds, jobset, dashboard_url)
+            if known.get("digest") != digest(body) or known.get("evaluation") != evaluation["id"]:
+                if known.get("evaluation") not in {None, evaluation["id"]}:
+                    record.pop("check", None)   # a re-evaluation gets a check run of its own
+                try:
+                    record["check"] = post_check(github, repo, commit, body, record)
+                    record.update(digest=digest(body), evaluation=evaluation["id"],
+                                  check_final=body["status"] == "completed")
+                except NoChecks:
+                    print("The GitHub App lacks the Checks permission; skipping check runs", file=sys.stderr)
+                    checks = False
+                except (OSError, URLError, ValueError, KeyError) as error:
+                    print(f"Could not update the check run for {key}: {type(error).__name__}", file=sys.stderr)
+                    failed = True
+        if record:
+            current[key] = record
     temp = state_file.with_suffix(".tmp")
     temp.write_text(json.dumps(current))
     temp.replace(state_file)
@@ -132,8 +253,10 @@ def main():
     parser.add_argument("--api-key-file", type=Path, required=True)
     parser.add_argument("--github-token-file", type=Path, required=True)
     parser.add_argument("--state-file", type=Path, required=True)
-    parser.add_argument("--dashboard-url", help="Circus Extras origin the statuses link to")
+    parser.add_argument("--dashboard-url", help="Circus Extras origin the statuses and checks link to")
+    parser.add_argument("--checks", action="store_true", help="Also keep a check run per jobset and commit")
     parser.add_argument("--history-hours", type=int, default=72)
+    parser.add_argument("--check-hours", type=int, default=6, help="Create check runs only for pushes this recent")
     args = parser.parse_args()
     return sync(
         Circus(args.circus_url, args.api_key_file),
@@ -141,6 +264,8 @@ def main():
         args.state_file,
         timedelta(hours=args.history_hours),
         args.dashboard_url.rstrip("/") if args.dashboard_url else None,
+        checks=args.checks,
+        check_horizon=timedelta(hours=args.check_hours),
     )
 
 

@@ -5,16 +5,19 @@ from tempfile import TemporaryDirectory
 import unittest
 from uuid import UUID
 
-from circus_extras.jobset_status import jobset_state, sync
+from io import BytesIO
+from urllib.error import HTTPError
+
+from circus_extras.jobset_status import check_run, jobset_state, sync
 
 PROJECT = str(UUID(int=1))
 JOBSET = str(UUID(int=2))
 ARM = str(UUID(int=3))
 
 
-def evaluation(number, jobset=JOBSET, status="completed", commit="a" * 40, **extra):
+def evaluation(number, jobset=JOBSET, status="completed", commit="a" * 40, age=timedelta(), **extra):
     return {"id": str(UUID(int=100 + number)), "jobset_id": jobset, "status": status,
-            "commit_hash": commit, "evaluation_time": datetime.now(timezone.utc).isoformat(), **extra}
+            "commit_hash": commit, "evaluation_time": (datetime.now(timezone.utc) - age).isoformat(), **extra}
 
 
 class FakeCircus:
@@ -32,7 +35,8 @@ class FakeCircus:
             return self.evaluations
         if path == "/builds":
             self.build_reads.append(params["evaluation_id"])
-            return [{"status": status} for status in self.builds.get(params["evaluation_id"], [])]
+            return [{"id": f"b{index}", "job_name": f"job{index}", "system": "x86_64-linux", "status": status}
+                    for index, status in enumerate(self.builds.get(params["evaluation_id"], []))]
         raise AssertionError(path)
 
 
@@ -42,6 +46,69 @@ class FakeGitHub:
 
     def request(self, repo, path, method="GET", body=None, **query):
         self.posts.append((repo, path, method, body))
+        if path == "check-runs":
+            return {"id": 42}
+        return None
+
+
+class NoChecksGitHub(FakeGitHub):
+    def request(self, repo, path, method="GET", body=None, **query):
+        if path.startswith("check-runs"):
+            raise HTTPError("https://api.github.com", 403, "no", {}, BytesIO())
+        return super().request(repo, path, method, body, **query)
+
+
+class CheckRunTests(unittest.TestCase):
+    def test_check_run_reports_progress_and_lists_failed_jobs(self):
+        builds = [{"id": "x", "job_name": "checks.fmt", "system": "x86_64-linux", "status": "failed"},
+                  {"id": "y", "job_name": "packages.app", "system": "aarch64-linux", "status": "succeeded"}]
+        body = check_run({"id": "e", "status": "completed"}, builds, "main", "https://build.example.com")
+        self.assertEqual((body["name"], body["status"], body["conclusion"]), ("circus / main", "completed", "failure"))
+        self.assertEqual(body["output"]["title"], "1 of 2 builds failed")
+        self.assertIn("[checks.fmt](https://build.example.com/#build/x)", body["output"]["text"])
+        self.assertEqual(body["details_url"], "https://build.example.com/#eval/e")
+        running = check_run({"id": "e", "status": "running", "attrs_done": 3, "attrs_total": 9}, [], "main")
+        self.assertEqual((running["status"], running["output"]["title"]), ("in_progress", "Evaluating · 3/9 attributes"))
+        superseded = check_run({"id": "e", "status": "cancelled", "superseded_by": "f"}, [], "main")
+        self.assertEqual(superseded["conclusion"], "skipped")
+
+    def test_checks_are_created_once_then_updated_pull_requests_included(self):
+        main, pull = evaluation(1, status="running"), evaluation(2, pr_number=7, commit="b" * 40)
+        circus = FakeCircus([main, pull], {pull["id"]: ["succeeded"]})
+        github = FakeGitHub()
+        sync(circus, github, self.temp_state(), timedelta(hours=1), checks=True)
+        paths = [(path, method) for _, path, method, _ in github.posts]
+        self.assertIn(("check-runs", "POST"), paths)
+        self.assertNotIn(("statuses/" + "b" * 40, "POST"), paths)   # no status for a pull request
+        self.assertEqual(sum(path == "check-runs" for path, _ in paths), 2)
+        github.posts.clear()
+        main["status"] = "completed"
+        circus.builds[main["id"]] = ["succeeded"]
+        sync(circus, github, self.state, timedelta(hours=1), checks=True)
+        self.assertIn(("check-runs/42", "PATCH"), [(path, method) for _, path, method, _ in github.posts])
+        github.posts.clear()
+        sync(circus, github, self.state, timedelta(hours=1), checks=True)
+        self.assertEqual(github.posts, [])                           # nothing changed
+
+    def test_missing_permission_skips_checks_but_keeps_statuses(self):
+        main = evaluation(1)
+        circus = FakeCircus([main], {main["id"]: ["succeeded"]})
+        github = NoChecksGitHub()
+        self.assertEqual(sync(circus, github, self.temp_state(), timedelta(hours=1), checks=True), 0)
+        self.assertEqual([path for _, path, _, _ in github.posts], ["statuses/" + "a" * 40])
+
+    def test_old_pushes_get_no_new_check_run(self):
+        old = evaluation(1, age=timedelta(hours=10))
+        circus = FakeCircus([old], {old["id"]: ["succeeded"]})
+        github = FakeGitHub()
+        sync(circus, github, self.temp_state(), timedelta(hours=24), checks=True)
+        self.assertEqual([path for _, path, _, _ in github.posts], ["statuses/" + "a" * 40])
+
+    def temp_state(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = Path(temp.name) / "statuses.json"
+        return self.state
 
 
 class JobsetStateTests(unittest.TestCase):
@@ -79,7 +146,7 @@ class SyncTests(unittest.TestCase):
         sync(circus, github, self.state, timedelta(hours=1))
         self.assertEqual([body["context"] for *_, body in github.posts], ["circus/jobset/main-arm"])
         self.assertEqual(circus.build_reads, [arm["id"]])  # the final main status is not read again
-        self.assertEqual(json.loads(self.state.read_text())["o/r@" + "a" * 40 + "/main-arm"], "success")
+        self.assertEqual(json.loads(self.state.read_text())["o/r@" + "a" * 40 + "/main-arm"]["status"], "success")
 
     def test_skips_pull_requests_superseded_and_older_duplicates(self):
         newest = evaluation(1)

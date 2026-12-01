@@ -163,6 +163,14 @@ in
         default = null;
         description = "Circus Extras dashboard origin the circus/jobset/* statuses link to.";
       };
+      checks = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Also keep a GitHub check run per jobset and commit, shown in the Checks tab.
+          Needs the App's Checks (read and write) permission; skipped without it.
+        '';
+      };
     };
 
     s3Cache = {
@@ -432,6 +440,7 @@ in
                   "--dashboard-url"
                   statuses.dashboardUrl
                 ]
+                ++ lib.optional statuses.checks "--checks"
               );
             };
           };

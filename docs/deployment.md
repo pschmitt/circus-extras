@@ -38,6 +38,15 @@ superseded evaluations get none, as in Circus. Release gates that wait for
 these statuses depend on it. Set `githubStatuses.dashboardUrl` to link each
 status to its evaluation on the dashboard.
 
+The same timer keeps a GitHub check run per jobset and commit, pull requests
+included ("circus / main"), with the build counts and the failed and running
+jobs linked to their logs. Check runs appear in the Checks tab of commits and
+pull requests; the Actions tab only lists GitHub Actions runs, so nothing
+from outside can appear there. They need the App's **Checks: read and write**
+permission; until it is granted the timer skips them and keeps posting the
+statuses. New check runs are only created for pushes of the last six hours.
+Turn them off with `githubStatuses.checks = false`.
+
 For an existing Circus dashboard origin, enable `userSessions` to pass
 only the Circus session cookies to the read-only API calls. Keep
 `/login` and the identity provider callbacks routed to Circus on the same
