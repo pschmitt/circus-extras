@@ -21,6 +21,7 @@ circus-priority-nudger = "circus_extras.priority_nudger:main"
 circus-native-worker = "circus_extras.native_worker:main"
 circus-s3-cache = "circus_extras.s3_cache:main"
 circus-github-status = "circus_extras.github_status:main"
+circus-jobset-status = "circus_extras.jobset_status:main"
 circus-seed-approvals = "circus_extras.seed_approvals:main"
 
 [project.optional-dependencies]

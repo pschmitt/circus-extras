@@ -158,6 +158,11 @@ in
         type = lib.types.str;
         description = "Group allowed to read the rotating GitHub token.";
       };
+      dashboardUrl = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Circus Extras dashboard origin the circus/jobset/* statuses link to.";
+      };
     };
 
     s3Cache = {
@@ -350,6 +355,14 @@ in
             OnUnitInactiveSec = "25s";
           };
         };
+        circus-extras-jobset-statuses = lib.mkIf statuses.enable {
+          description = "Post Circus jobset commit statuses";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "90s";
+            OnUnitInactiveSec = "45s";
+          };
+        };
         circus-extras-pr-comments = lib.mkIf comments.enable {
           description = "Synchronize Circus pull request status comments";
           wantedBy = [ "timers.target" ];
@@ -393,6 +406,35 @@ in
           };
         })
         (lib.mkIf statuses.enable {
+          # Circus sends circus/jobset/* statuses only through its static-token GitHub channel.
+          circus-extras-jobset-statuses = {
+            description = "Post Circus jobset commit statuses";
+            after = [ "network-online.target" ];
+            wants = [ "network-online.target" ];
+            serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
+              Type = "oneshot";
+              StateDirectory = "circus-extras-jobset-statuses";
+              LoadCredential = credentials;
+              SupplementaryGroups = [ statuses.tokenGroup ];
+              ExecStart = lib.escapeShellArgs (
+                [
+                  (lib.getExe' cfg.package "circus-jobset-status")
+                  "--circus-url"
+                  cfg.circusUrl
+                  "--api-key-file"
+                  "%d/api"
+                  "--github-token-file"
+                  statuses.tokenFile
+                  "--state-file"
+                  "%S/circus-extras-jobset-statuses/statuses.json"
+                ]
+                ++ lib.optionals (statuses.dashboardUrl != null) [
+                  "--dashboard-url"
+                  statuses.dashboardUrl
+                ]
+              );
+            };
+          };
           circus-extras-github-statuses = common // {
             description = "GitHub App commit status notifications";
             serviceConfig = serviceConfig // {

@@ -28,6 +28,16 @@ Circus builds or that have publishing runs, and caches them. With
 `githubStatuses` enabled it uses that rotating GitHub App token, so private
 repositories work too; without it, it asks GitHub anonymously.
 
+Circus posts the `circus/jobset/<jobset>` commit statuses (a jobset's
+evaluation and all its builds) only through its own GitHub channel, which
+needs a static token. With `githubStatuses` enabled, a timer
+(`circus-extras-jobset-statuses`) posts them instead: every 45 seconds it
+works out each jobset's result for pushes of the last three days, the same
+way Circus does, and posts the ones that changed. Pull requests and
+superseded evaluations get none, as in Circus. Release gates that wait for
+these statuses depend on it. Set `githubStatuses.dashboardUrl` to link each
+status to its evaluation on the dashboard.
+
 For an existing Circus dashboard origin, enable `userSessions` to pass
 only the Circus session cookies to the read-only API calls. Keep
 `/login` and the identity provider callbacks routed to Circus on the same
