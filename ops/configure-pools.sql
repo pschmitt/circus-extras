@@ -24,6 +24,11 @@ ON CONFLICT (repository_url) DO UPDATE SET
 DELETE FROM circus_extras_scheduler.repositories r
 WHERE NOT EXISTS (SELECT FROM circus_pool_policy p WHERE p.repository_url = r.repository_url);
 
+-- Reclassify queued builds so a policy change also reaches builds queued
+-- before it (the arm_assignment trigger runs on this no-op update).
+UPDATE public.builds SET required_features = required_features
+WHERE status = 'pending' AND system IN ('aarch64-linux', 'x86_64-linux');
+
 GRANT USAGE ON SCHEMA circus_extras_scheduler TO "circus-extras-github-webhook";
 GRANT EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request(text, integer, text) TO "circus-extras-github-webhook";
 GRANT EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) TO "circus-extras-github-webhook";
