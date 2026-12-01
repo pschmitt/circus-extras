@@ -112,8 +112,14 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 .card-filter-toggle:hover, .card-filter-toggle:focus-visible { color: var(--ink); background: var(--raised); }
 .subject.missing { color: var(--faint); font-style: italic; font-weight: 400; }
 /* "evaluating…" with the dots counting up; their space is reserved so the line does not move. */
-.working::after { content: ""; display: inline-block; width: 1.6ch; text-align: left; animation: ellipsis 1.4s steps(1) infinite; animation-delay: var(--phase, 0s); }
-@keyframes ellipsis { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+.working::after { content: "…"; display: inline-block; width: 1ch; animation: ellipsis 1.4s steps(1) infinite; animation-delay: var(--phase, 0s); }
+/* One ellipsis character, revealed a third at a time; its width never changes. */
+@keyframes ellipsis {
+  0% { clip-path: inset(0 100% 0 0); }
+  25% { clip-path: inset(0 66% 0 0); }
+  50% { clip-path: inset(0 33% 0 0); }
+  75% { clip-path: inset(0 0 0 0); }
+}
 .sha { font: 600 0.8125rem var(--mono); color: var(--ink); background: var(--rule-soft); padding: 2px 7px; border-radius: 5px; text-decoration: none; }
 a.sha:hover { background: #2a2d33; color: var(--ink-strong); }
 .subject { flex: 1 1 200px; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -580,7 +586,7 @@ dialog.palette[open]::backdrop { animation: fade-in .18s ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .spinner, .skeleton { animation: none !important; }
   .s-run, .bar-run.r-run, .live .dot, .log-title .dot, .cursor, .working::after { animation: none !important; }
-  .working::after { content: "…"; }
+  .working::after { clip-path: none; }
   .bump-arrow, .bump-text, .tip, .scope-menu, dialog.palette, dialog.palette::backdrop { animation: none !important; }
   * { transition: none !important; }
 }
