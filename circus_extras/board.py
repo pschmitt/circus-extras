@@ -11,6 +11,9 @@ from urllib.error import HTTPError
 EVALUATIONS = 24
 HISTORY_PAGE = 24
 HISTORY = 10
+# Evaluations read per jobset to find HISTORY real runs: a busy repository's newest ones
+# are mostly superseded pushes, which are dropped before their summaries are fetched.
+HISTORY_SCAN = 60
 MAX_JOBS = 600
 JOBSET_TTL = 300
 HISTORY_TTL = 60
@@ -311,14 +314,19 @@ class Board:
         wanted = [(jobset_id, owner) for jobset_id, owner in jobsets.items() if owner["project_id"] in key]
         with ThreadPoolExecutor(FETCHERS) as pool:
             listed = pool.map(
-                lambda item: self.circus.get("/evaluations", cookie=cookie, jobset_id=item[0], limit=HISTORY + 5)["items"],
+                lambda item: self.circus.get("/evaluations", cookie=cookie, jobset_id=item[0], limit=HISTORY_SCAN)["items"],
                 wanted,
             )
             by_project = {}
             for (jobset_id, owner), rows in zip(wanted, listed):
-                by_project.setdefault(owner["project_id"], []).extend(
-                    row for row in rows if row.get("pr_number") is None and not row.get("hidden")
-                )
+                real = [
+                    row for row in rows
+                    if row.get("pr_number") is None and not row.get("hidden")
+                    and not row.get("superseded_by") and row.get("status") != "cancelled"
+                ]
+                # Newest first: only the runs that can be shown get a summary.
+                real.sort(key=lambda row: row["evaluation_time"], reverse=True)
+                by_project.setdefault(owner["project_id"], []).extend(real[:HISTORY + 2])
             # Summaries in parallel; running evaluations are not cached, so keep them here.
             rows = [row for group in by_project.values() for row in group]
             summaries = dict(zip((row["id"] for row in rows), pool.map(lambda row: self.summary(row, cookie), rows)))
