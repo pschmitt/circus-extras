@@ -125,11 +125,30 @@ function commitLink(commit, repository) {
   return node;
 }
 
+// Small icons that tell a git branch, a pull request and a Circus jobset apart.
+const REF_ICONS = {
+  branch: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 3v12.5M18 8.5a9 9 0 0 1-9 9"/>',
+  pr: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5V21M13 6h3a2 2 0 0 1 2 2v7.5"/>',
+  jobset: '<path d="M12 3 3 7.5l9 4.5 9-4.5z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/>',
+};
+
+function refIcon(kind) {
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("class", `ref-icon ref-icon-${kind}`);
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = REF_ICONS[kind];
+  return icon;
+}
+
 function whereLink(group) {
   const site = forge(group.repo_url);
+  const jobset = !group.pr && !group.branch;
   const label = group.pr ? `PR #${group.pr}` : group.branch || group.evaluations?.[0]?.jobset || "";
   const href = site && (group.pr ? site.pr(group.pr) : group.branch ? site.tree(group.branch) : null);
   const node = href ? external(href, "ref", label) : el("span", "ref", label);
+  node.prepend(refIcon(group.pr ? "pr" : jobset ? "jobset" : "branch"));
+  node.title = group.pr ? `pull request #${group.pr}` : jobset ? `jobset ${label}` : `branch ${label}`;
   const slug = githubSlug(group.repo_url);
   if (group.pr) {
     node.dataset.kind = "pr";
@@ -146,6 +165,10 @@ function repoInfo(node, projectId) {
 
 function jobsetInfo(projectId, name, node = el("span", "jobset-ref", name)) {
   if (projectId && name) node.dataset.info = `jobset|${projectId}|${name}`;
+  if (name) {
+    node.prepend(refIcon("jobset"));
+    node.classList.add("has-icon");
+  }
   return node;
 }
 
