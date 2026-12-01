@@ -394,8 +394,20 @@ function jobDuration(job) {
   return (job.completed || Date.now() / 1000) - job.started;
 }
 
+// Dates and times: ISO dates and a 24-hour clock in local time, whatever the browser's locale.
+function pad(value) {
+  return String(value).padStart(2, "0");
+}
+
+function timeOfDay(seconds) {
+  const date = new Date(seconds * 1000);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 function clock(epoch) {
-  return epoch ? new Date(epoch * 1000).toLocaleString(undefined, {dateStyle: "short", timeStyle: "medium"}) : "—";
+  if (!epoch) return "—";
+  const date = new Date(epoch * 1000);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${timeOfDay(epoch)}`;
 }
 
 function ticker(node, since, suffix = "") {
@@ -1959,10 +1971,6 @@ function syncAll(group) {
 // Circus keeps no evaluation log: while an evaluation has no builds yet, the log pane shows
 // a timeline from what Circus does record (its times, status and the attribute count the
 // dashboard samples).
-function timeOfDay(seconds) {
-  return new Date(seconds * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
-}
-
 function evaluating(row) {
   return row.status === "pending" || row.status === "running";
 }
