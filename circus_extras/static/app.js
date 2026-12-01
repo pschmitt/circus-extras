@@ -151,8 +151,8 @@ function jobsetInfo(projectId, name, node = el("span", "jobset-ref", name)) {
 // A repository's logo from GitHub (.github/logo.svg and the like), over a lettered placeholder.
 const logoState = new Map();  // slug -> "ok" | "missing"
 
-function repoLogo(repo) {
-  const node = el("span", "repo-logo", (repo.name || "?").replace(/^[^A-Za-z0-9]+/, "").charAt(0).toUpperCase() || "?");
+function repoLogo(repo, size = "") {
+  const node = el("span", `repo-logo ${size}`.trim(), (repo.name || "?").replace(/^[^A-Za-z0-9]+/, "").charAt(0).toUpperCase() || "?");
   node.setAttribute("aria-hidden", "true");
   node.style.setProperty("--hue", prefixHue(repo.name || ""));
   const slug = githubSlug(repo.url || "");
@@ -167,6 +167,17 @@ function repoLogo(repo) {
   image.addEventListener("error", () => { logoState.set(slug, "missing"); image.remove(); });
   node.append(image);
   return node;
+}
+
+// A small logo in front of a repository's name, wherever the name is shown.
+function withLogo(node, name, url) {
+  node.prepend(repoLogo({name, url: url || repoUrl(name)}, "mini"));
+  node.classList.add("with-logo");
+  return node;
+}
+
+function repoUrl(name) {
+  return (view.data?.repos || []).find(repo => repo.name === name)?.url || "";
 }
 
 function jobsetList(group) {
@@ -193,7 +204,7 @@ function subjectOf(group) {
 function cardHead(group) {
   const head = el("div", "eval-head");
   const left = el("span", "head-left");
-  if (group.project_id) left.append(repoInfo(link(`#repo/${group.project_id}`, "repo-tag", group.project), group.project_id));
+  if (group.project_id) left.append(repoInfo(withLogo(link(`#repo/${group.project_id}`, "repo-tag", group.project), group.project, group.repo_url), group.project_id));
   const subject = subjectOf(group);
   const title = link(`#eval/${group.id}`, "subject plain", subject.text);
   if (subject.missing) title.classList.add("missing");
@@ -647,14 +658,16 @@ function scopeAnchor() {
   return document.getElementById(scope.anchor);
 }
 
-function scopeButton(label, id = "scope-button") {
+function scopeButton(label, id = "scope-button", repo = null) {
   const button = el("button", "scope-button");
   button.type = "button";
   button.id = id;
   const open = !scopeMenu.hidden && scope.anchor === id;
   button.setAttribute("aria-haspopup", "listbox");
   button.setAttribute("aria-expanded", String(open));
-  button.append(el("span", null, label));
+  const text = el("span", null, label);
+  if (repo) withLogo(text, repo.name, repo.url);
+  button.append(text);
   const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   chevron.setAttribute("viewBox", "0 0 24 24");
   chevron.setAttribute("aria-hidden", "true");
@@ -692,7 +705,7 @@ function scopeOptions() {
     const options = [{id: null, name: "All repositories", search: "all repositories", count: repos.reduce((sum, repo) => sum + repo.runs, 0)}];
     for (const repo of repos) {
       const [owner, name] = repo.repository.split("/");
-      options.push({id: repo.repository, name, search: repo.repository.toLowerCase(), owner,
+      options.push({id: repo.repository, name, url: `https://github.com/${repo.repository}`, search: repo.repository.toLowerCase(), owner,
         result: effectResult(repo.states), time: repo.updated_at, count: repo.runs, countTitle: "publishing runs recorded"});
     }
     return options.filter(option => !query || option.search.includes(query));
@@ -702,7 +715,7 @@ function scopeOptions() {
   const repos = [...(view.data?.repos || [])].sort((a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base"}));
   const options = [{id: null, name: "All repositories", result: null, count: boardGroups().length}];
   for (const repo of repos) {
-    options.push({id: repo.id, name: repo.name, result: repo.runs.at(-1)?.result || "queued",
+    options.push({id: repo.id, name: repo.name, url: repo.url, result: repo.runs.at(-1)?.result || "queued",
       time: repo.runs.at(-1)?.time, rate: repo.pass_rate, count: counts.get(repo.id) || 0});
   }
   return options.filter(option => !query || option.name.toLowerCase().includes(query));
@@ -719,6 +732,7 @@ function renderScope() {
     if (option.id === scopeCurrent()) item.classList.add("current");
     const mark = el("span", option.id && !String(option.id).startsWith("all:") ? `mark s-${option.result}` : "mark all");
     const name = el("span", "scope-name", option.name);
+    if (option.url) withLogo(name, option.name, option.url);
     const meta = el("span", "scope-meta");
     if (option.id) meta.append([option.owner, option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
     if (scope.anchor === "log-job") item.classList.add("build-item");
@@ -868,7 +882,7 @@ function renderBoard() {
   else if (view.repo && !view.older.loading && view.older.offset <= 24 && Date.now() - view.older.at > 15000) loadOlder({reset: true});
   const groups = groupEvaluations(shownEvaluations());
   const repo = (view.data.repos || []).find(row => row.id === view.repo);
-  $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories"));
+  $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories", undefined, repo));
   const target = currentTarget();
   const effects = {...(view.older.effects || {}), ...(view.data.effects || {})};
   const cards = groups.map(group => groupCard(group, effects, {target}));
@@ -917,7 +931,7 @@ function jobRow(job, evaluation, multiple, target, context = false) {
     const commit = el("span", "job-commit");
     if (evaluation.commit) commit.append(commitLink(evaluation.commit, evaluation.repo_url));
     const where = el("span", "job-meta");
-    where.append(link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"),
+    where.append(withLogo(link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"), evaluation.project, evaluation.repo_url),
       ` · ${[evaluation.jobset, job.system].filter(Boolean).join(" · ")}`);
     cells.push(commit, where);
   } else {
@@ -939,7 +953,8 @@ function renderDetail() {
   if (view.detail?.id === view.evalId && !view.data.evaluations.some(row => row.id === view.evalId)) loadDetail(view.evalId);
   const filter = view.evalFilter;
   const effects = view.detail?.id === view.evalId ? view.detail.effects : view.data.effects || {};
-  $("#evals-title").replaceChildren("Evaluation ", el("span", "muted", `· ${group.commit.slice(0, 7)} · ${group.project}`));
+  $("#evals-title").replaceChildren("Evaluation ", el("span", "muted", `· ${group.commit.slice(0, 7)} · `),
+    withLogo(link(`#repo/${group.project_id}`, "title-repo", group.project), group.project, group.repo_url));
   const target = currentTarget();
   const card = groupCard(group, effects, {target, filter});
 
@@ -1066,7 +1081,7 @@ function workerTile(worker) {
       });
       const where = el("span", "worker-build-meta");
       if (entry.evaluation.commit) where.append(commitLink(entry.evaluation.commit, entry.evaluation.repo_url), " ");
-      where.append(link(`#eval/${entry.evaluation.id}`, "plain", entry.evaluation.project || "evaluation"));
+      where.append(withLogo(link(`#eval/${entry.evaluation.id}`, "plain", entry.evaluation.project || "evaluation"), entry.evaluation.project, entry.evaluation.repo_url));
       if (entry.evaluation.jobset) where.append(` · ${entry.evaluation.jobset}`);
       const elapsed = el("span", "job-duration");
       if (entry.job.started) ticker(elapsed, entry.job.started);
@@ -1299,7 +1314,7 @@ function renderEffects() {
     const site = forge(repository);
     const name = group?.project || run.repository.split("/").pop() || "repository";
     // The repository tag filters this page to it, like it does on the evaluations.
-    const tag = run.repository ? link(`#effects/${run.repository}`, "repo-tag", name) : el("span", "repo-tag", name);
+    const tag = withLogo(run.repository ? link(`#effects/${run.repository}`, "repo-tag", name) : el("span", "repo-tag", name), name, repository);
     if (run.repository) tag.title = `Only ${run.repository}`;
     left.append(tag);
     const subject = group ? subjectOf(group) : null;
@@ -1726,7 +1741,7 @@ function logMeta(job, owner) {
   if (owner) {
     const commit = commitLink(owner.commit, owner.repo_url);
     commit.className = "plain mono";
-    parts.push(commit, " ", repoInfo(link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"), owner.project_id));
+    parts.push(commit, " ", repoInfo(withLogo(link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"), owner.project, owner.repo_url), owner.project_id));
     if (owner.jobset) parts.push(" · ", jobsetInfo(owner.project_id, owner.jobset));
   }
   parts.push(` · ${STATE_LABEL[job.state]}`);
@@ -1762,7 +1777,7 @@ function syncAll(group) {
   const meta = [];
   const commit = commitLink(group.commit, group.repo_url);
   commit.className = "plain mono";
-  meta.push(commit, " ", repoInfo(link(`#eval/${group.id}`, "plain", group.project || "evaluation"), group.project_id),
+  meta.push(commit, " ", repoInfo(withLogo(link(`#eval/${group.id}`, "plain", group.project || "evaluation"), group.project, group.repo_url), group.project_id),
     ` · ${jobs.length} build${jobs.length === 1 ? "" : "s"}`);
   for (const state of ["run", "fail", "queued"]) if (counts[state]) meta.push(` · ${counts[state]} ${STATE_LABEL[state]}`);
   $("#log-meta").replaceChildren(...meta);
@@ -2215,7 +2230,9 @@ function infoContent(key) {
     parts.push(actions);
     return parts;
   }
-  const parts = [el("div", "tip-title", projectName)];
+  const title = el("div", "tip-title tip-repo");
+  title.append(repoLogo({name: projectName, url: repo?.url || ""}), el("span", null, projectName));
+  const parts = [title];
   const slug = githubSlug(repo?.url || "");
   if (slug || repo?.url) parts.push(el("div", "tip-note", slug || repo.url));
   const runs = repo?.runs || [];
@@ -2566,13 +2583,13 @@ function paletteEntries(query) {
     const subject = subjectOf(group).text;
     const where = group.pr ? `PR #${group.pr}` : group.branch;
     add("Evaluations", `s-${group.counts.fail ? "fail" : group.finished ? "ok" : "run"}`,
-      labelOf(el("span", "mono", group.project), " ", subject, el("small", null, ` · ${group.commit.slice(0, 7)} · ${where || ""} · ${ago(group.time)}`)),
+      labelOf(withLogo(el("span", "mono", group.project), group.project, group.repo_url), " ", subject, el("small", null, ` · ${group.commit.slice(0, 7)} · ${where || ""} · ${ago(group.time)}`)),
       `eval evaluation ${group.project} ${subject} ${group.commit} ${where || ""} ${group.evaluations.map(row => row.jobset).join(" ")}`,
       go(`#eval/${group.id}`), `${group.counts.ok}/${group.total}`);
   }
   for (const repo of data.repos || []) {
     const last = repo.runs.at(-1);
-    add("Repositories", `s-${last?.result || "queued"}`, labelOf(el("span", "mono", repo.name), el("small", null, repo.pass_rate == null ? "" : ` · ${repo.pass_rate}% pass`)),
+    add("Repositories", `s-${last?.result || "queued"}`, labelOf(withLogo(el("span", "mono", repo.name), repo.name, repo.url), el("small", null, repo.pass_rate == null ? "" : ` · ${repo.pass_rate}% pass`)),
       `repo repository project ${repo.name}`, go(`#repo/${repo.id}`), "evaluations");
     const site = forge(repo.url);
     if (site) add("Repositories", "go", labelOf("Open ", el("span", "mono", repo.name), " on the forge"), `github forge open ${repo.name}`, () => window.open(site.base, "_blank", "noopener"), "↗");
