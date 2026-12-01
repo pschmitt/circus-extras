@@ -2203,7 +2203,15 @@ function forgeContent(key, target) {
   return parts;
 }
 
-function infoContent(key) {
+// What a clicked label used to open, offered in its card: an evaluation or a filtered page.
+function labelLink(target) {
+  const href = target?.getAttribute?.("href");
+  if (!href || !href.startsWith("#")) return null;
+  const label = href.startsWith("#eval/") ? "Evaluation" : href.startsWith("#effects/") ? "Its effects" : null;
+  return label ? link(href, "tip-action", label) : null;
+}
+
+function infoContent(key, target) {
   const [kind, projectId, name] = key.split("|");
   const repo = (view.data?.repos || []).find(entry => entry.id === projectId);
   const jobsets = (view.data?.jobsets || []).filter(entry => entry.project_id === projectId);
@@ -2227,6 +2235,8 @@ function infoContent(key) {
     if (jobset.trigger) parts.push(row("trigger", jobset.trigger.replaceAll("_", " ")));
     parts.push(row("source", jobset.flake ? "flake" : "legacy expression"));
     actions.append(link(`#repo/${projectId}`, "tip-action", "Evaluations"));
+    const own = labelLink(target);
+    if (own) actions.prepend(own);
     parts.push(actions);
     return parts;
   }
@@ -2250,6 +2260,8 @@ function infoContent(key) {
     parts.push(row(jobset.jobset, [jobset.expression, jobset.systems.join(", ")].filter(Boolean).join(" · ")));
   }
   actions.append(link(`#repo/${projectId}`, "tip-action", "Evaluations"));
+  const own = labelLink(target);
+  if (own) actions.prepend(own);
   const site = forge(repo?.url || "");
   if (site) actions.append(external(site.base, "tip-action", "Repository ↗"));
   parts.push(actions);
@@ -2282,7 +2294,7 @@ function tipElementFor(key) {
 
 function tipContent(target) {
   if (target.dataset.forge) return forgeContent(target.dataset.forge, target);
-  if (target.dataset.info) return infoContent(target.dataset.info);
+  if (target.dataset.info) return infoContent(target.dataset.info, target);
   if (target.dataset.build) {
     const entry = view.jobs.get(target.dataset.build);
     if (!entry) return null;
@@ -2428,7 +2440,19 @@ document.addEventListener("pointerdown", event => {
   if (tip.contains(event.target)) return;
   clearTimeout(showTimer);
   // A pinned card closes on a click elsewhere; a click on another square re-pins it there.
-  if (view.tipPinned && !event.target.closest?.("button.cell")) hideTip();
+  if (view.tipPinned && !event.target.closest?.("button.cell, [data-forge], [data-info]")) hideTip();
+}, true);
+
+// A click on a commit, branch, pull request, repository or jobset opens its card instead of
+// navigating away; the card holds the links. Modified clicks keep the browser's behaviour.
+document.addEventListener("click", event => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const target = event.target.closest?.("[data-forge], [data-info]");
+  if (!target || tip.contains(target)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (view.tipPinned && view.tipTarget === tipKey(target)) hideTip();
+  else pinTip(target);
 }, true);
 tip.addEventListener("pointerenter", () => {
   clearTimeout(hideTimer);
