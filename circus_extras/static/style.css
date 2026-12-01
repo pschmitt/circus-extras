@@ -263,6 +263,10 @@ button.cell:hover { transform: scale(1.25); }
 .repo-logo.mini { width: 1.6em; height: 1.6em; border-radius: 4px; font-size: 0.75em; line-height: 1; }
 .repo-logo.mini img { padding: 1px; }
 /* The logo and the name centre on each other instead of sitting on the text's baseline. */
+a.with-logo, a.with-logo:hover { text-decoration: none; }
+a.with-logo:hover .logo-label { text-decoration: underline; }
+.eval.clickable { cursor: pointer; }
+.eval.clickable :is(input, .eval-filter, pre, .tip-message) { cursor: auto; }
 .with-logo { display: inline-flex; align-items: center; gap: 0.4em; white-space: nowrap; vertical-align: middle; max-width: 100%; }
 .tip-repo { display: flex; align-items: center; gap: 10px; }
 .title-repo { color: var(--muted); text-decoration: none; }

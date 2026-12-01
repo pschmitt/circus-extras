@@ -171,7 +171,10 @@ function repoLogo(repo, size = "") {
 
 // A small logo in front of a repository's name, wherever the name is shown.
 function withLogo(node, name, url) {
-  node.prepend(repoLogo({name, url: url || repoUrl(name)}, "mini"));
+  // The name goes into its own span so a link's hover underline stays off the logo.
+  const label = el("span", "logo-label");
+  label.append(...node.childNodes);
+  node.replaceChildren(repoLogo({name, url: url || repoUrl(name)}, "mini"), label);
   node.classList.add("with-logo");
   return node;
 }
@@ -544,7 +547,24 @@ function countLink(group, state, ...content) {
   return node;
 }
 
+// A click on a card's empty space opens its evaluation; its squares, labels, links and
+// filter keep their own clicks.
+function openOnClick(card, group) {
+  if (group.evaluations?.some(row => row.id === view.evalId)) return card;
+  card.classList.add("clickable");
+  card.addEventListener("click", event => {
+    if (event.defaultPrevented || getSelection()?.toString()) return;
+    if (event.target.closest("a, button, input, select, textarea, label, [data-forge], [data-info], [data-build], [data-run]")) return;
+    location.hash = `#eval/${group.id}`;
+  });
+  return card;
+}
+
 function groupCard(group, effects, {target, filter} = {}) {
+  return openOnClick(buildCard(group, effects, {target, filter}), group);
+}
+
+function buildCard(group, effects, {target, filter} = {}) {
   if (!filter && group.evaluations.every(row => row.status === "cancelled" && !row.jobs.length)) {
     const card = el("article", "eval compact");
     card.append(cardHead(group));
