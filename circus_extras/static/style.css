@@ -107,6 +107,9 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 .card-filter input:focus { outline: none; border-color: var(--run); box-shadow: 0 0 0 2px rgba(76, 141, 255, .18); }
 .card-filter-count { flex: none; font: 0.6875rem var(--mono); color: var(--muted); }
 .card-filter-count:empty { display: none; }
+.card-filter-toggle { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border-radius: 6px; color: var(--muted); }
+.card-filter-toggle svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.card-filter-toggle:hover, .card-filter-toggle:focus-visible { color: var(--ink); background: var(--raised); }
 .subject.missing { color: var(--faint); font-style: italic; font-weight: 400; }
 .sha { font: 600 0.8125rem var(--mono); color: var(--ink); background: var(--rule-soft); padding: 2px 7px; border-radius: 5px; text-decoration: none; }
 a.sha:hover { background: #2a2d33; color: var(--ink-strong); }
@@ -464,7 +467,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .head-left { flex-basis: 100%; flex-wrap: wrap; }
   .head-left .subject { flex-basis: 100%; white-space: normal; }
   .head-right { justify-content: flex-start; }
-  .card-filter { flex-basis: 100%; order: 3; }
+  .card-filter.open { flex-basis: 100%; order: 3; }
   .matrix { gap: 4px; }
   .cell { width: 16px; height: 16px; }
   .job-row { grid-template-columns: auto minmax(0, 1fr) auto; }

@@ -57,6 +57,7 @@ const view = {
   log: {id: null, state: null, stream: null, lines: 0},
   extra: new Map(),       // builds opened by permalink that are not on the board
   cardFilters: new Map(),  // group key -> job name filter typed into that card
+  cardFilterOpen: new Set(),  // group keys whose filter is expanded while still empty
   tipTarget: null,
   tipHover: false,
   canBump: false,         // the signed-in Circus user may bump builds to the front
@@ -224,8 +225,28 @@ function cardHead(group) {
   return head;
 }
 
+const FILTER_ICON = '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>';
+
+// The job filter is an icon until it is clicked; it stays open while it holds text.
 function cardFilter(group) {
-  const box = el("label", "card-filter");
+  if (!view.cardFilters.get(group.key) && !view.cardFilterOpen.has(group.key)) {
+    const button = el("button", "card-filter-toggle");
+    button.type = "button";
+    button.title = "Filter jobs";
+    button.setAttribute("aria-label", `Filter the jobs of ${group.commit.slice(0, 7)}`);
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = FILTER_ICON;
+    button.append(icon);
+    button.addEventListener("click", () => {
+      view.cardFilterOpen.add(group.key);
+      render();
+      [...document.querySelectorAll("input[data-card-filter]")].find(node => node.dataset.cardFilter === group.key)?.focus();
+    });
+    return button;
+  }
+  const box = el("label", "card-filter open");
   const input = el("input");
   input.type = "search";
   input.placeholder = "filter jobs…";
@@ -243,11 +264,21 @@ function cardFilter(group) {
     render();
   });
   input.addEventListener("keydown", event => {
-    if (event.key === "Escape" && input.value) {
+    if (event.key === "Escape") {
       event.stopPropagation();
       view.cardFilters.delete(group.key);
+      view.cardFilterOpen.delete(group.key);
       render();
     }
+  });
+  input.addEventListener("blur", () => {
+    // A live refresh replaces the input (and refocuses the new one): only a real blur closes it.
+    if (!input.isConnected || input.value) return;
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (active?.dataset?.cardFilter === group.key || view.cardFilters.get(group.key)) return;
+      if (view.cardFilterOpen.delete(group.key)) render();
+    }, 0);
   });
   box.append(input, count);
   return box;
