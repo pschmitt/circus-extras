@@ -411,14 +411,14 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .filter-button:hover, .filter-button[aria-expanded="true"] { color: var(--ink-strong); border-color: #2c2f36; background: var(--panel); }
 .filter-button.active { color: var(--run); }
 .filter-button.active svg { fill: color-mix(in srgb, var(--run) 30%, transparent); }
-.filter-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 3px; width: 250px; padding: 10px; background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 92%, #4c8dff 8%), var(--panel) 60px); border: 1px solid #2c2f36; border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, .5); font-size: 0.8125rem; }
+.filter-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 3px; width: 280px; padding: 10px; background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 92%, #4c8dff 8%), var(--panel) 60px); border: 1px solid #2c2f36; border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, .5); font-size: 0.8125rem; }
 .filter-menu[hidden] { display: none; }
 .filter-title { padding: 2px 6px 8px; color: var(--ink-strong); font-weight: 600; }
 .filter-heading { padding: 10px 6px 4px; color: var(--faint); font-size: 0.6875rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
 /* Hide superseded: a switch. */
 .filter-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; background: var(--raised); cursor: pointer; }
 .filter-toggle-text { display: flex; flex-direction: column; gap: 1px; color: var(--ink); }
-.filter-toggle-text small { color: var(--faint); font-size: 0.6875rem; }
+.filter-toggle-text small { color: var(--faint); font-size: 0.6875rem; white-space: nowrap; }
 .filter-toggle input { appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: 999px; background: #3a3d44; cursor: pointer; transition: background .15s; }
 .filter-toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-strong); transition: transform .15s; }
 .filter-toggle input:checked { background: var(--run); }
