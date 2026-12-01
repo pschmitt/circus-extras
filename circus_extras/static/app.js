@@ -513,12 +513,13 @@ async function loadDetail(id) {
 // The success rate has two readings: against every finished build (cancelled and aborted ones count as
 // misses), or against the builds that really ran to a verdict. A click on the tile flips between them.
 function successTile(totals, finished) {
+  const skipped = totals.skipped;
   if (view.rateRan && totals.ran_rate != null) {
     return ["Success rate", `${totals.ran_rate.toFixed(1)}%`,
-      `of ${fmt(finished - totals.skipped)} that ran`, "ok"];
+      `of ${fmt(finished - skipped)} ran, excl. ${fmt(skipped)} cancelled`, "ok"];
   }
   return ["Success rate", totals.success_rate == null ? "—" : `${totals.success_rate}%`,
-    `of ${fmt(finished)} finished`, "ok"];
+    skipped ? `of ${fmt(finished)} finished, incl. ${fmt(skipped)} cancelled` : `of ${fmt(finished)} finished`, "ok"];
 }
 
 function successToggle() {
@@ -550,6 +551,7 @@ function renderTotals(totals) {
     if (tone) tile.dataset.tone = tone;
     const small = el("small");
     small.append(sub);
+    small.title = sub;
     tile.append(el("span", null, label), el("strong", null, value), small);
     return tile;
   }));
