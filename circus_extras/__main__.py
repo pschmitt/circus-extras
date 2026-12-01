@@ -689,8 +689,8 @@ def warm_logos(board, forge, effects_directory):
     """Load every known repository's logo in the background, so pages do not wait for GitHub."""
     done = {}   # slug -> when its logo was last loaded
     while True:
-        # The repository list fills in with the board; until then, and for repositories
-        # added later, check again shortly. Every logo is refreshed twice a day.
+        # The repository list fills in with the board; repositories that appear later
+        # are picked up on the next round. Every logo is refreshed twice a day.
         try:
             slugs = known_repositories(board, effects_directory)
         except (OSError, ValueError):
@@ -708,7 +708,8 @@ def warm_logos(board, forge, effects_directory):
             done[slug] = now
         if due:
             print(f"logo warm-up: {len(due) - failed} of {len(due)} repositories loaded", file=sys.stderr, flush=True)
-        sleep(15 if not slugs else 600)
+        # Cheap when nothing is due: the jobset list can arrive after the effects' repositories.
+        sleep(30)
 
 
 def keep_warm(board):
