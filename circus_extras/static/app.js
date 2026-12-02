@@ -650,7 +650,8 @@ function effectChips(effects) {
   for (const effect of effects || []) {
     const state = effect.state.toLowerCase();
     const chip = el("span", "effect", `${effect.name} · ${effect.state}`);
-    chip.dataset.tone = /success|succeeded|done|published|ok/.test(state) ? "ok" : /fail|error/.test(state) ? "fail" : "";
+    chip.dataset.tone = /success|succeeded|done|published|ok/.test(state) ? "ok" : /fail|error/.test(state) ? "fail"
+      : /skip/.test(state) ? "skip" : /run|progress/.test(state) ? "run" : /pend|queue|wait/.test(state) ? "wait" : "";
     box.append(chip);
   }
   return box;

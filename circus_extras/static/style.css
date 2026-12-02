@@ -198,6 +198,9 @@ button.cell:hover { transform: scale(1.25); }
 .effect { font-size: 0.6875rem; padding: 2px 8px; border-radius: 999px; background: var(--rule-soft); color: #b8bac2; }
 .effect[data-tone="ok"] { background: rgba(70, 192, 126, .14); color: #7fdca8; }
 .effect[data-tone="fail"] { background: rgba(229, 72, 77, .16); color: #ff9a9d; }
+.effect[data-tone="skip"] { background: transparent; box-shadow: inset 0 0 0 1px var(--rule-soft); color: var(--faint); }
+.effect[data-tone="run"] { background: rgba(76, 141, 255, .16); color: #9fc0ff; }
+.effect[data-tone="wait"] { background: rgba(245, 165, 36, .14); color: #f5c06a; }
 
 /* evaluation detail: filter tabs + job list */
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
