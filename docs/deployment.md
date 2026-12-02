@@ -91,7 +91,7 @@ launch threshold. The adapter's count is sufficient for the launch
 decision and can be smaller than the actual ready queue.
 
 The adapter reads the queue in dispatch order: by priority, then oldest
-first (up to 3000 pending builds), so a burst of new evaluations cannot hide
+first (up to 2000 pending builds, fetched in parallel), so a burst of new evaluations cannot hide
 older, ready work. The scan limit (default 100) caps the candidates whose
 dependencies it checks through the stock API, after the cheap feature
 filters. Set a larger scan limit for pools where many compatible candidates

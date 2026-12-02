@@ -17,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 # bootstrap) usually takes 10 to 30 seconds.
 RETRY_DELAYS = (1, 2, 4, 8, 15)
 # Queued builds read for a scaling decision, oldest first.
-QUEUE_ROWS = 3000
+QUEUE_ROWS = 2000
 GATEWAY_ERRORS = {502, 503, 504}
 
 
@@ -114,12 +114,19 @@ class Circus:
         params = {"status": "pending"}
         if system:
             params["system"] = system
-        offset = self.get("/builds", offset=0, limit=1, **params)["total"]
+        total = self.get("/builds", offset=0, limit=1, **params)["total"]
+        offsets = [max(0, end - 100) for end in range(total, max(0, total - rows), -100)]
+
+        def page(offset):
+            return self.get("/builds", offset=offset, limit=100, **params)["items"]
+
+        # Each page costs a full query upstream; a scaling request must stay
+        # well inside the autoscaler's 20 second timeout.
         found = {}
-        while offset > 0 and len(found) < rows:
-            offset = max(0, offset - 100)
-            for build in self.get("/builds", offset=offset, limit=100, **params)["items"]:
-                found.setdefault(build["id"], build)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for items in pool.map(page, offsets):
+                for build in items:
+                    found.setdefault(build["id"], build)
         return sorted(
             found.values(),
             key=lambda build: (-build.get("priority", 0), build.get("created_at", ""), build["id"]),
@@ -232,9 +239,9 @@ def arm_overflow_queue(circus, worker_client, native_launches, scan_limit, targe
     running = {build["drv_path"] for build in active}
     cutoff = now - timedelta(seconds=grace_seconds)
     seen = set()
-    count = checked = 0
+    candidates = []
     for build in circus.queued(system=system):
-        if checked >= scan_limit:
+        if len(candidates) >= scan_limit:
             break
         required = set(build["required_features"])
         if overflow_feature not in required or blocked_feature in required:
@@ -249,14 +256,20 @@ def arm_overflow_queue(circus, worker_client, native_launches, scan_limit, targe
             or any(mandatory <= features <= supported for supported, mandatory in native_free)
         ):
             continue
-        checked += 1
-        dependencies = circus.get(f"/builds/{build['id']}/dependencies")
-        if all(dependency["status"] == "succeeded" for dependency in dependencies):
-            seen.add(build["drv_path"])
-            count += 1
+        seen.add(build["drv_path"])
+        candidates.append(build["id"])
+
+    def is_ready(build_id):
+        dependencies = circus.get(f"/builds/{build_id}/dependencies")
+        return all(dependency["status"] == "succeeded" for dependency in dependencies)
+
+    count = 0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for offset in range(0, len(candidates), 8):
+            count += sum(pool.map(is_ready, candidates[offset : offset + 8]))
             if count >= target:
                 break
-    return [{"system": system, "qemu_overflow_count": count}]
+    return [{"system": system, "qemu_overflow_count": min(count, target)}]
 
 
 def assigned_workers(circus, worker_client):
