@@ -645,13 +645,38 @@ function renderRepos(repos) {
   $("#repo-list").replaceChildren(...(rows.length ? rows : [el("p", "empty", "No repositories.")]));
 }
 
+// 12x12 stroke icons for the publish states: done, failed, skipped, running, waiting.
+const EFFECT_ICON = {
+  ok: "M2.5 6.5 5 9l4.5-5.5",
+  fail: "M3 3l6 6M9 3 3 9",
+  skip: "M2 6h6M6 3l3 3-3 3",
+  run: "M6 1.5a4.5 4.5 0 1 1-4.5 4.5",
+  wait: "M6 1.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9M6 3.5V6l1.8 1.2",
+};
+
+function effectIcon(tone) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 12 12");
+  svg.setAttribute("class", `effect-icon effect-icon-${tone}`);
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", EFFECT_ICON[tone]);
+  svg.append(path);
+  return svg;
+}
+
 function effectChips(effects) {
   const box = el("span", "effects");
   for (const effect of effects || []) {
     const state = effect.state.toLowerCase();
-    const chip = el("span", "effect", `${effect.name} · ${effect.state}`);
-    chip.dataset.tone = /success|succeeded|done|published|ok/.test(state) ? "ok" : /fail|error/.test(state) ? "fail"
+    const tone = /success|succeeded|done|published|ok/.test(state) ? "ok" : /fail|error/.test(state) ? "fail"
       : /skip/.test(state) ? "skip" : /run|progress/.test(state) ? "run" : /pend|queue|wait/.test(state) ? "wait" : "";
+    const chip = el("span", "effect");
+    chip.dataset.tone = tone;
+    chip.title = `${effect.name}: ${effect.state}`;
+    // The state is an icon in front of the name; an unknown state keeps its word.
+    if (EFFECT_ICON[tone]) chip.append(effectIcon(tone), effect.name);
+    else chip.append(`${effect.name} · ${effect.state}`);
     box.append(chip);
   }
   return box;
