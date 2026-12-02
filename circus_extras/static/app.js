@@ -741,27 +741,30 @@ function buildCard(group, effects, {target, filter} = {}) {
 
   // Jobsets are named in the body, above their squares, not next to the branch in the header.
   const multiple = group.evaluations.length > 1;
+  let lastRow = null;
   for (const evaluation of group.evaluations) {
     const section = el("div", "jobset");
     section.dataset.eval = evaluation.id;
     // A newer push replaced this jobset's evaluation: grey it out.
     if (evaluation.superseded_by) section.classList.add("superseded");
+    // One line per jobset: its name and counts, then its state ("evaluating…", superseded, errors).
+    const row = el("div", "jobset-head");
     if (!multiple && evaluation.jobset && evaluation.jobset !== group.branch) {
-      const label = el("div", "jobset-head");
-      label.append(jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset)));
-      section.append(label);
+      row.append(jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset)));
     } else if (multiple) {
-      const label = el("div", "jobset-head");
       const c = evaluation.counts;
-      label.append(
-        jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset || "jobset")),
-        el("span", "jobset-counts", !evaluation.jobs.length ? "no jobs"
-          : `${c.ok}/${evaluation.jobs.length} ok${c.fail ? ` · ${c.fail} failed` : ""}${c.run ? ` · ${c.run} running` : ""}${c.queued ? ` · ${c.queued} queued` : ""}`),
-      );
-      section.append(label);
+      row.append(jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset || "jobset")));
+      if (evaluation.jobs.length) {
+        row.append(el("span", "jobset-counts",
+          `${c.ok}/${evaluation.jobs.length} ok${c.fail ? ` · ${c.fail} failed` : ""}${c.run ? ` · ${c.run} running` : ""}${c.queued ? ` · ${c.queued} queued` : ""}`));
+      }
     }
     const note = evaluationNote(evaluation);
-    if (note) section.append(note);
+    if (note) row.append(note);
+    if (row.childNodes.length) {
+      section.append(row);
+      lastRow = row;
+    }
     const match = jobMatcher(view.cardFilters.get(group.key));
     if (evaluation.jobs.length) {
       if (match && !evaluation.jobs.some(match)) section.append(el("span", "eval-note", "no matching jobs"));
@@ -771,9 +774,10 @@ function buildCard(group, effects, {target, filter} = {}) {
   }
 
   if (!group.total) {
-    const pending = el("span", "eval-note");
+    // Where the footer shows the elapsed time: at the right, on the last jobset's line.
+    const pending = el("span", "eval-note since-push");
     if (!group.finished) ticker(pending, group.time, " since the push");
-    if (pending.textContent) card.append(pending);
+    if (pending.textContent) (lastRow || card.appendChild(el("div", "jobset-head"))).append(pending);
     return card;
   }
   const c = group.counts;

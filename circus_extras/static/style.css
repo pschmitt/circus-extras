@@ -167,7 +167,8 @@ a.bar-run { display: block; }
 .jobset { display: flex; flex-direction: column; gap: 6px; }
 .jobset.superseded { opacity: .45; transition: opacity .12s; }
 .jobset.superseded:hover { opacity: .85; }
-.jobset-head { display: flex; align-items: center; gap: 10px; font: 0.75rem var(--mono); color: var(--muted); }
+.jobset-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font: 0.75rem var(--mono); color: var(--muted); }
+.jobset-head .since-push { margin-left: auto; }
 .jobset-name { font-weight: 600; color: var(--ink); text-decoration: none; }
 .jobset-name:hover { text-decoration: underline; }
 .matrix { display: flex; flex-wrap: wrap; gap: 3px; }
