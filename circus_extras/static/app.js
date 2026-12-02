@@ -657,7 +657,7 @@ function renderRepos(repos) {
 const EFFECT_ICON = {
   ok: "M2.5 6.5 5 9l4.5-5.5",
   fail: "M3 3l6 6M9 3 3 9",
-  skip: "M2 6h6M6 3l3 3-3 3",
+  skip: "M6 1.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9M2.8 9.2l6.4-6.4",
   run: "M6 1.5a4.5 4.5 0 1 1-4.5 4.5",
   wait: "M6 1.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9M6 3.5V6l1.8 1.2",
 };
