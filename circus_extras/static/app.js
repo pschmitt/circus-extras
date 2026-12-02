@@ -665,7 +665,9 @@ function effectIcon(tone) {
   return svg;
 }
 
-function effectChips(effects) {
+const effectByKey = new Map();   // "commit|name" -> {effect, group}, for the chips' cards
+
+function effectChips(effects, group) {
   const box = el("span", "effects");
   for (const effect of effects || []) {
     const state = effect.state.toLowerCase();
@@ -673,7 +675,10 @@ function effectChips(effects) {
       : /skip/.test(state) ? "skip" : /run|progress/.test(state) ? "run" : /pend|queue|wait/.test(state) ? "wait" : "";
     const chip = el("span", "effect");
     chip.dataset.tone = tone;
-    chip.title = `${effect.name}: ${effect.state}`;
+    if (group) {
+      effectByKey.set(`${group.commit}|${effect.name}`, {effect, group});
+      chip.dataset.info = `effect|${group.commit}|${effect.name}`;
+    } else chip.title = `${effect.name}: ${effect.state}`;
     // The state is an icon in front of the name; an unknown state keeps its word.
     if (EFFECT_ICON[tone]) chip.append(effectIcon(tone), effect.name);
     else chip.append(`${effect.name} · ${effect.state}`);
@@ -832,7 +837,7 @@ function buildCard(group, effects, {target, filter} = {}) {
     countLink(group, "queued", `${c.queued} queued`),
     duration,
   );
-  foot.append(progress, stats, effectChips(effects[group.commit]));
+  foot.append(progress, stats, effectChips(effects[group.commit], group));
   foot.querySelector('[data-state="fail"]').classList.toggle("failed", c.fail > 0);
   card.append(foot);
   return card;
@@ -2927,9 +2932,38 @@ function workerContent(machineId) {
   return parts;
 }
 
+// A publish chip's card: its state, message, timing, and the way to its log.
+function effectContent(commit, name) {
+  const found = effectByKey.get(`${commit}|${name}`);
+  if (!found) return [el("div", "tip-note", "This effect is no longer on the board.")];
+  const {effect, group} = found;
+  const pill = el("span", "pill", EFFECT_LABEL[effect.state] || effect.state);
+  pill.dataset.state = EFFECT_STATE[effect.state] || "skip";
+  const parts = [el("div", "tip-name", effect.name), pill];
+  if (effect.message) parts.push(el("div", "tip-note", effect.message));
+  if (effect.after?.length) parts.push(row("after", effect.after.join(", ")));
+  if (effect.state === "running" && effect.started_at) parts.push(row("elapsed", human(Date.now() / 1000 - effect.started_at)));
+  else if (effect.started_at && effect.finished_at) parts.push(row("duration", human(effect.finished_at - effect.started_at)));
+  if (effect.finished_at) parts.push(row("finished", ago(effect.finished_at)));
+  else if (effect.started_at) parts.push(row("started", ago(effect.started_at)));
+  const slug = webUrl(group.repo_url)?.replace(/^https?:\/\/[^/]+\//, "");
+  const page = slug ? `#effects/${slug}` : "#effects";
+  const actions = el("div", "tip-actions");
+  if (effect.log) actions.append(action("Show log", () => {
+    const key = `${commit}/${effect.name}`;
+    effectLogs.set(key, {...(effectLogs.get(key) || {text: "", at: 0}), open: true});
+    location.hash = page;
+    loadEffectLog(key, true);
+  }));
+  actions.append(link(page, "tip-action", "Publishing runs"));
+  parts.push(actions);
+  return parts;
+}
+
 function infoContent(key, target) {
   const [kind, projectId, name] = key.split("|");
   if (kind === "worker") return workerContent(projectId);
+  if (kind === "effect") return effectContent(projectId, name);
   const repo = (view.data?.repos || []).find(entry => entry.id === projectId);
   const jobsets = (view.data?.jobsets || []).filter(entry => entry.project_id === projectId);
   const projectName = repo?.name || jobsets[0]?.project || "repository";

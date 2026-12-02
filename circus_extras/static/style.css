@@ -204,6 +204,8 @@ button.cell:hover { transform: scale(1.25); }
 .effect { display: inline-flex; align-items: center; gap: 5px; }
 .effect-icon { flex: none; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .effect-icon-run { animation: spin 1.1s linear infinite; }
+.effect[data-info] { cursor: pointer; }
+.effect[data-info]:hover { filter: brightness(1.25); }
 
 /* evaluation detail: filter tabs + job list */
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
