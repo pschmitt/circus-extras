@@ -456,13 +456,17 @@ function ticker(node, since, suffix = "", prefix = "") {
 function readHash() {
   const [page, id, extra] = location.hash.slice(1).split("/");
   view.repo = null;
+  view.jobset = null;
   view.effectsRepo = page === "effects" && id && extra ? decodeURIComponent(`${id}/${extra}`) : null;
   view.evalId = null;
   view.evalFilter = "all";
   view.jobsFilter = null;
   view.workerId = page === "workers" && ID.test(id || "") ? id : null;
   if (page === "jobs") view.jobsFilter = FILTERS.some(([key]) => key === id) ? id : "all";
-  if ((page === "repo" || page === "project") && ID.test(id || "")) view.repo = id;
+  if ((page === "repo" || page === "project") && ID.test(id || "")) {
+    view.repo = id;
+    view.jobset = extra ? decodeURIComponent(extra) : null;
+  }
   if (page === "eval" && ID.test(id || "")) {
     view.evalId = id;
     view.evalFilter = FILTERS.some(([key]) => key === extra) ? extra : "all";
@@ -872,6 +876,7 @@ const scope = {active: 0, options: [], anchor: "scope-button"};
 // The picker of the page shown: evaluations filter by Circus project, effects by owner/repo.
 function scopeCurrent() {
   if (scope.anchor === "log-job") return view.log.id;
+  if (scope.anchor === "jobset-button") return view.jobset;
   return currentPage() === "effects" ? view.effectsRepo : view.repo;
 }
 
@@ -931,6 +936,7 @@ function scopeOptions() {
       owner: [STATE_LABEL[job.state], job.system, job.started ? human(jobDuration(job)) : null].filter(Boolean).join(" · ")})))
       .filter(option => !query || option.name.toLowerCase().includes(query));
   }
+  if (scope.anchor === "jobset-button") return jobsetOptions().filter(option => !query || option.name.toLowerCase().includes(query));
   if (currentPage() === "effects") {
     const repos = view.data?.effect_repos || [];
     const options = [{id: null, name: "All repositories", search: "all repositories", count: repos.reduce((sum, repo) => sum + repo.runs, 0)}];
@@ -964,6 +970,10 @@ function renderScope() {
     const mark = el("span", option.id && !String(option.id).startsWith("all:") ? `mark s-${option.result}` : "mark all");
     const name = el("span", "scope-name", option.name);
     if (option.url) withLogo(name, option.name, option.url);
+    if (option.icon) {
+      name.prepend(refIcon(option.icon));
+      name.classList.add("has-icon");
+    }
     if (scope.anchor === "log-job") middleText(name, option.name);
     const meta = el("span", "scope-meta");
     if (option.id) meta.append([option.owner, option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
@@ -979,7 +989,7 @@ function renderScope() {
       }
     });
     return item;
-  }) : [el("div", "scope-empty", scope.anchor === "log-job" ? "No build matches." : "No repository matches.")]));
+  }) : [el("div", "scope-empty", scope.anchor === "log-job" ? "No build matches." : scope.anchor === "jobset-button" ? "No jobset matches." : "No repository matches.")]));
 }
 
 function highlightScope() {
@@ -1004,10 +1014,10 @@ function openScope(id = "scope-button") {
   hideTip();
   scope.anchor = id;
   scopeInput.value = "";
-  const builds = id === "log-job";
-  scopeInput.placeholder = builds ? "find a build…" : "find a repository…";
-  scopeInput.setAttribute("aria-label", builds ? "Find a build" : "Find a repository");
-  scopeMenu.setAttribute("aria-label", builds ? "Choose a build" : "Choose a repository");
+  const what = id === "log-job" ? "build" : id === "jobset-button" ? "jobset" : "repository";
+  scopeInput.placeholder = `find a ${what}…`;
+  scopeInput.setAttribute("aria-label", `Find a ${what}`);
+  scopeMenu.setAttribute("aria-label", `Choose a ${what}`);
   scope.active = Math.max(0, scopeOptions().findIndex(option => option.id === scopeCurrent()));
   renderScope();
   scopeMenu.hidden = false;
@@ -1034,6 +1044,7 @@ function chooseScope(index) {
     } else tail(option.id);
     return;
   }
+  if (scope.anchor === "jobset-button") return pickJobset(option.id);
   if (currentPage() === "effects") {
     location.hash = option.id ? `#effects/${option.id}` : "#effects";
     return;
@@ -1101,12 +1112,41 @@ async function loadOlder({reset = false} = {}) {
   render();
 }
 
-function shownEvaluations() {
+// The repository's evaluations on the board, live and paged back, before the jobset filter.
+function repoEvaluations() {
   const live = (view.data?.evaluations || []).filter(row => !view.repo || row.project_id === view.repo);
   if (view.older.key !== olderKey()) return live;
   const ids = new Set(live.map(row => row.id));
   return [...live, ...view.older.evaluations.filter(row => !ids.has(row.id))]
     .sort((a, b) => (b.time || 0) - (a.time || 0));
+}
+
+function shownEvaluations() {
+  const rows = repoEvaluations();
+  return view.repo && view.jobset ? rows.filter(row => row.jobset === view.jobset) : rows;
+}
+
+// The jobset picker: the repository's jobsets, newest evaluation's state and how many are shown.
+function jobsetOptions() {
+  const rows = repoEvaluations();
+  const names = new Set((view.data?.jobsets || []).filter(entry => entry.project_id === view.repo).map(entry => entry.jobset));
+  for (const row of rows) if (row.jobset) names.add(row.jobset);
+  const options = [{id: null, name: "All jobsets", count: rows.length, countTitle: "evaluations shown"}];
+  for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
+    const mine = rows.filter(row => row.jobset === name);
+    const last = mine[0];
+    const result = !last ? "queued" : last.counts.fail ? "fail" : last.counts.run || last.counts.queued ? "run" : "ok";
+    options.push({id: name, name, icon: "jobset", result, time: last?.time, count: mine.length, countTitle: "evaluations shown"});
+  }
+  return options;
+}
+
+function pickJobset(name) {
+  view.jobset = name;
+  view.follow = true;
+  view.selected = null;
+  setHash(`#repo/${view.repo}${name ? `/${encodeURIComponent(name)}` : ""}`);
+  render();
 }
 
 /* ---------- evaluation list filter ---------- */
@@ -1297,7 +1337,14 @@ function renderBoard() {
   const all = groupEvaluations(shownEvaluations());
   const groups = all.filter(passesEvalFilter);
   const repo = (view.data.repos || []).find(row => row.id === view.repo);
-  $("#evals-title").replaceChildren("Evaluations ", scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories", undefined, repo), filterButton());
+  const pickers = [scopeButton(repo ? repo.name : view.repo ? "filtered" : "all repositories", undefined, repo)];
+  if (view.repo) {
+    const jobset = scopeButton(view.jobset || "all jobsets", "jobset-button");
+    jobset.classList.add("jobset-button");
+    jobsetInfo(null, view.jobset || "all", jobset.firstChild);
+    pickers.push(jobset);
+  }
+  $("#evals-title").replaceChildren("Evaluations ", ...pickers, filterButton());
   const target = currentTarget();
   const effects = {...(view.older.effects || {}), ...(view.data.effects || {})};
   const cards = groups.map(group => cachedCard(group, effects, target));
@@ -1325,7 +1372,8 @@ function renderBoard() {
       render();
     });
     empty.append(el("p", null, `None of the ${all.length} evaluations shown match the filter.`), clear);
-  } else empty = el("p", "empty", view.repo ? "No evaluations for this repository." : "No evaluations yet.");
+  } else empty = el("p", "empty", view.jobset ? `No evaluations of the ${view.jobset} jobset.`
+    : view.repo ? "No evaluations for this repository." : "No evaluations yet.");
   $("#evals").replaceChildren(...(cards.length ? cards : [empty]), more);
 }
 
@@ -1950,7 +1998,7 @@ function renderPage() {
 // Fade the content in when the view changes, not when a poll re-renders it.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function settleIn() {
-  const route = [currentPage(), view.evalId, view.jobsFilter, view.repo, view.effectsRepo].join("|");
+  const route = [currentPage(), view.evalId, view.jobsFilter, view.repo, view.jobset, view.effectsRepo].join("|");
   const changed = view.route !== undefined && view.route !== route;
   view.route = route;
   if (!changed || calm.matches) return;
@@ -1961,6 +2009,7 @@ function settleIn() {
 
 function pickRepo(id) {
   view.repo = id;
+  view.jobset = null;
   view.evalId = null;
   // The log follows the new scope instead of keeping a build of another repository.
   view.follow = true;
