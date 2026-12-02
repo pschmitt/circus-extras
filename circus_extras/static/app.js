@@ -224,6 +224,14 @@ function subjectOf(group) {
     || view.data?.evaluations.find(row => row.commit === group.commit && row.subject)?.subject
     || view.detail?.evaluations?.find(row => row.commit === group.commit && row.subject)?.subject;
   if (known) return {text: known};
+  // Not evaluated yet: take the subject from GitHub instead.
+  const slug = githubSlug(group.repo_url);
+  if (slug && group.commit) {
+    const key = `commit|${slug}|${group.commit}`;
+    const entry = forgeDetails.get(key);
+    if (entry?.data?.message) return {text: entry.data.message.split("\n")[0]};
+    if (!entry) loadForge(key).then(() => { if (forgeDetails.get(key)?.data) render(); });
+  }
   if (group.evaluations.every(row => row.status === "cancelled")) return {text: "superseded before evaluation", missing: true};
   if (group.evaluations.some(row => row.status === "pending" || row.status === "running")) return {text: "not evaluated yet", missing: true};
   return {text: "no commit message", missing: true};
@@ -660,7 +668,7 @@ function evaluationNote(evaluation) {
   if (evaluation.error) {
     const note = el("span", "eval-note");
     note.append(...linkify(evaluation.error));
-    note.dataset.tone = "fail";
+    if (!evaluation.superseded_by) note.dataset.tone = "fail";
     return note;
   }
   return null;
@@ -736,6 +744,8 @@ function buildCard(group, effects, {target, filter} = {}) {
   for (const evaluation of group.evaluations) {
     const section = el("div", "jobset");
     section.dataset.eval = evaluation.id;
+    // A newer push replaced this jobset's evaluation: grey it out.
+    if (evaluation.superseded_by) section.classList.add("superseded");
     if (!multiple && evaluation.jobset && evaluation.jobset !== group.branch) {
       const label = el("div", "jobset-head");
       label.append(jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset)));
