@@ -435,10 +435,11 @@ function clock(epoch) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${timeOfDay(epoch)}`;
 }
 
-function ticker(node, since, suffix = "") {
+function ticker(node, since, suffix = "", prefix = "") {
   node.dataset.since = String(since);
   node.dataset.suffix = suffix;
-  node.textContent = human(Date.now() / 1000 - since) + suffix;
+  node.dataset.prefix = prefix;
+  node.textContent = prefix + human(Date.now() / 1000 - since) + suffix;
   return node;
 }
 
@@ -776,7 +777,7 @@ function buildCard(group, effects, {target, filter} = {}) {
   if (!group.total) {
     // Where the footer shows the elapsed time: at the right, on the last jobset's line.
     const pending = el("span", "eval-note since-push");
-    if (!group.finished) ticker(pending, group.time, " since the push");
+    if (!group.finished) ticker(pending, group.time, " ago", "pushed ");
     if (pending.textContent) (lastRow || card.appendChild(el("div", "jobset-head"))).append(pending);
     return card;
   }
@@ -3220,7 +3221,7 @@ function openStream() {
 setInterval(() => {
   const now = Date.now() / 1000;
   for (const node of document.querySelectorAll("[data-since]")) {
-    node.textContent = human(now - Number(node.dataset.since)) + (node.dataset.suffix || "");
+    node.textContent = (node.dataset.prefix || "") + human(now - Number(node.dataset.since)) + (node.dataset.suffix || "");
   }
   if (view.tipTarget && !tip.hidden) refreshTip();
 }, 1000);
