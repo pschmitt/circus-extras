@@ -33,7 +33,7 @@ class FakeApi:
         if path == "projects":
             return {"items": [{"id": "project", "name": self.project}], "total": 1}
         if path == "projects/project/jobsets":
-            return [{"id": "x", "name": "main"}, {"id": "a", "name": "main-arm"}]
+            return [{"id": "x", "name": "x86_64"}, {"id": "a", "name": "aarch64"}]
         if path == "evaluations":
             name = params["jobset_id"]
             return {"items": [
@@ -65,8 +65,8 @@ class ProjectOutputsTest(unittest.TestCase):
 
     def test_selects_exact_main_revision_and_both_architectures(self):
         self.assertEqual(bridge.project_outputs(FakeApi(), REVISION), {
-            "main-packages.default-out": PATH_X86,
-            "main-arm-packages.default-out": PATH_ARM,
+            "x86_64-packages.default-out": PATH_X86,
+            "aarch64-packages.default-out": PATH_ARM,
         })
 
     def test_pending_arm_never_publishes_x86_alone(self):
@@ -89,23 +89,23 @@ class ProjectOutputsTest(unittest.TestCase):
 
     def test_selects_monarch_outputs_from_monarch_jobsets(self):
         outputs = bridge.project_outputs(FakeApi("monarch"), REVISION, "monarch")
-        self.assertEqual(outputs["main-arm-packages.default-out"], PATH_ARM)
+        self.assertEqual(outputs["aarch64-packages.default-out"], PATH_ARM)
 
     def test_selects_circus_outputs_from_circus_jobsets(self):
         outputs = bridge.project_outputs(FakeApi("circus"), REVISION, "circus")
-        self.assertEqual(outputs["main-arm-packages.default-out"], PATH_ARM)
+        self.assertEqual(outputs["aarch64-packages.default-out"], PATH_ARM)
 
     def test_selects_only_configured_declaroid_jobset(self):
         api = FakeApi("declaroid")
         api.arm_status = "pending"
-        self.assertEqual(bridge.project_outputs(api, REVISION, "declaroid", None, ["main"]), {
-            "main-packages.default-out": PATH_X86,
+        self.assertEqual(bridge.project_outputs(api, REVISION, "declaroid", None, ["x86_64"]), {
+            "x86_64-packages.default-out": PATH_X86,
         })
 
     def test_pr_never_uses_a_main_or_different_pr_evaluation(self):
         self.assertIsNone(bridge.project_outputs(FakeApi(), REVISION, "stricknani", 17))
         outputs = bridge.project_outputs(FakeApi(), REVISION, "stricknani", 42)
-        self.assertEqual(set(outputs), {"main-packages.default-out", "main-arm-packages.default-out"})
+        self.assertEqual(set(outputs), {"x86_64-packages.default-out", "aarch64-packages.default-out"})
 
 
 class ReconcileTest(unittest.TestCase):
@@ -118,7 +118,7 @@ class ReconcileTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token,
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token,
                                    api_token_file=token, api="http://localhost", publish_prs=True)
             foreign = TRUSTED_PR | {"number": 18, "user": {"login": "someone-else", "id": 456}}
             with patch.object(bridge, "branch_head", return_value="b" * 40), \
@@ -132,7 +132,7 @@ class ReconcileTest(unittest.TestCase):
     def test_pending_status_is_not_reposted_each_poll(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
-                repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
+                repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                 github_token_file="unused", api_token_file=Path(directory) / "api",
                 api="http://localhost", secrets_file="unused", runtime_dir=directory,
             )
@@ -148,7 +148,7 @@ class ReconcileTest(unittest.TestCase):
     def test_success_status_follows_copy_and_current_head_check(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
-                repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
+                repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                 github_token_file="unused", api_token_file=Path(directory) / "api",
                 api="http://localhost", secrets_file="unused", runtime_dir=directory,
             )
@@ -156,7 +156,7 @@ class ReconcileTest(unittest.TestCase):
             events = []
             with patch.object(bridge, "branch_head", return_value=REVISION), \
                  patch.object(bridge, "github_status", side_effect=lambda *a, **kw: events.append(a[3])), \
-                 patch.object(bridge, "project_outputs", return_value={"main-default": PATH_X86}), \
+                 patch.object(bridge, "project_outputs", return_value={"x86_64-default": PATH_X86}), \
                  patch.object(bridge, "copy_outputs", side_effect=lambda *a: events.append("copy")):
                 bridge.reconcile_source(args, None, REVISION)
             self.assertEqual(events, ["pending", "copy", "success"])
@@ -165,7 +165,7 @@ class ReconcileTest(unittest.TestCase):
     def test_failed_circus_build_marks_status_without_upload(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
-                repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
+                repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                 github_token_file="unused", api_token_file=Path(directory) / "api",
                 api="http://localhost", secrets_file="unused", runtime_dir=directory,
             )
@@ -181,15 +181,15 @@ class ReconcileTest(unittest.TestCase):
 
     def test_pr_publication_uses_its_own_status_and_exact_pr_identity(self):
         with tempfile.TemporaryDirectory() as directory:
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                                    github_token_file="unused", secrets_file="unused", runtime_dir=directory)
             with patch.object(bridge, "github_status") as status, \
-                 patch.object(bridge, "project_outputs", return_value={"main-default": PATH_X86}) as outputs, \
+                 patch.object(bridge, "project_outputs", return_value={"x86_64-default": PATH_X86}) as outputs, \
                  patch.object(bridge, "copy_outputs") as copy, \
                  patch.object(bridge, "source_is_current", return_value=True), \
                  patch.object(bridge, "dispatch_pr_consumers") as dispatch:
                 bridge.reconcile_source(args, None, REVISION, 17)
-            outputs.assert_called_once_with(None, REVISION, "stricknani", 17, ("main", "main-arm"))
+            outputs.assert_called_once_with(None, REVISION, "stricknani", 17, ("x86_64", "aarch64"))
             self.assertEqual(copy.call_args.args[5], 17)
             self.assertEqual([call.kwargs["context"] for call in status.call_args_list],
                              ["circus/pr-artifacts", "circus/pr-artifacts"])
@@ -198,10 +198,10 @@ class ReconcileTest(unittest.TestCase):
 
     def test_pr_that_changes_during_upload_does_not_report_success(self):
         with tempfile.TemporaryDirectory() as directory:
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", state_dir=Path(directory),
                                    github_token_file="unused", secrets_file="unused", runtime_dir=directory)
             with patch.object(bridge, "github_status") as status, \
-                 patch.object(bridge, "project_outputs", return_value={"main-default": PATH_X86}), \
+                 patch.object(bridge, "project_outputs", return_value={"x86_64-default": PATH_X86}), \
                  patch.object(bridge, "copy_outputs"), \
                  patch.object(bridge, "source_is_current", return_value=False):
                 bridge.reconcile_source(args, None, REVISION, 17)
@@ -232,7 +232,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status") as status, \
                  patch.object(bridge, "request", side_effect=[READY_STATUS, None, READY_STATUS, READY_RUN, None,
@@ -256,7 +256,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             changed = TRUSTED_PR | {"head": TRUSTED_PR["head"] | {"sha": "b" * 40}}
             with patch.object(bridge, "pull_request", return_value=changed), \
                  patch.object(bridge, "request", return_value=READY_STATUS) as request:
@@ -267,7 +267,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             with patch.object(bridge, "pull_request") as pr, \
                  patch.object(bridge, "request", return_value={"statuses": []}):
                 bridge.dispatch_pr_consumers(args, REVISION, 17)
@@ -277,7 +277,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/declaroid", project="declaroid", jobsets=("main", "main-arm"), pr_checks="e2e", pr_author_ids_file="unused",
+            args = SimpleNamespace(repository="pschmitt/declaroid", project="declaroid", jobsets=("x86_64", "aarch64"), pr_checks="e2e", pr_author_ids_file="unused",
                                    github_token_file=token, state_dir=Path(directory))
             pr = TRUSTED_PR | {"head": TRUSTED_PR["head"] | {"repo": {"full_name": args.repository}}}
             with patch.object(bridge, "pull_request", return_value=pr), \
@@ -293,7 +293,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             running = {"workflow_runs": [READY_RUN["workflow_runs"][0] | {"status": "in_progress", "conclusion": None}]}
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status"), \
@@ -311,7 +311,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status"), \
                  patch.object(bridge, "request", side_effect=[READY_STATUS, None, READY_STATUS, READY_RUN,
@@ -327,7 +327,7 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "token"
             token.write_text("not-a-real-token")
-            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("main", "main-arm"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
+            args = SimpleNamespace(repository="pschmitt/stricknani", project="stricknani", jobsets=("x86_64", "aarch64"), pr_checks="build-and-e2e", pr_author_ids_file="unused", github_token_file=token, state_dir=Path(directory))
             failed = {"workflow_runs": [READY_RUN["workflow_runs"][0] | {"conclusion": "failure"}]}
             with patch.object(bridge, "pull_request", return_value=TRUSTED_PR), \
                  patch.object(bridge, "github_status") as status, \
@@ -363,7 +363,7 @@ class PublishTest(unittest.TestCase):
              patch.object(bridge.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run, \
              patch.object(bridge, "branch_head", return_value="b" * 40):
             with self.assertRaisesRegex(RuntimeError, "advanced"):
-                bridge.publish_outputs({"main-default": PATH_X86}, "pschmitt/stricknani", REVISION)
+                bridge.publish_outputs({"x86_64-default": PATH_X86}, "pschmitt/stricknani", REVISION)
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0], ["niks3", "push", "--stdin"])
 
@@ -384,7 +384,7 @@ class PublishTest(unittest.TestCase):
                 self.assertEqual(Path(env["NIKS3_AUTH_TOKEN_FILE"]).read_text(), "not-a-real-token")
 
             with patch.object(bridge.subprocess, "run", side_effect=run):
-                bridge.copy_outputs({"main-default": PATH_X86}, "pschmitt/stricknani", REVISION, secret, directory)
+                bridge.copy_outputs({"x86_64-default": PATH_X86}, "pschmitt/stricknani", REVISION, secret, directory)
 
     def test_rejects_a_credential_scoped_to_another_project(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -394,7 +394,7 @@ class PublishTest(unittest.TestCase):
                 "data": {"token": "not-a-real-token", "server_url": "https://example.invalid"},
             }}))
             with self.assertRaisesRegex(ValueError, "not scoped"):
-                bridge.copy_outputs({"main-default": PATH_X86}, "pschmitt/monarch", REVISION, secret, directory)
+                bridge.copy_outputs({"x86_64-default": PATH_X86}, "pschmitt/monarch", REVISION, secret, directory)
 
     def test_pr_credential_cannot_be_mounted_by_effects(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -402,13 +402,13 @@ class PublishTest(unittest.TestCase):
             entry = {"condition": False, "data": {"token": "not-a-real-token", "server_url": "https://example.invalid"}}
             secret.write_text(json.dumps({"niks3-stricknani-pr-publisher": entry}))
             with patch.object(bridge.subprocess, "run") as run:
-                bridge.copy_outputs({"main-default": PATH_X86}, "pschmitt/stricknani", REVISION,
+                bridge.copy_outputs({"x86_64-default": PATH_X86}, "pschmitt/stricknani", REVISION,
                                     secret, directory, 17, "token-file")
             self.assertEqual(run.call_args.args[0][-3:], ["17", "token-file", ""])
             entry["condition"] = True
             secret.write_text(json.dumps({"niks3-stricknani-pr-publisher": entry}))
             with self.assertRaisesRegex(ValueError, "not scoped"):
-                bridge.copy_outputs({"main-default": PATH_X86}, "pschmitt/stricknani", REVISION,
+                bridge.copy_outputs({"x86_64-default": PATH_X86}, "pschmitt/stricknani", REVISION,
                                     secret, directory, 17, "token-file")
 
 

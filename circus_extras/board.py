@@ -334,7 +334,7 @@ class Board:
             summaries = dict(zip((row["id"] for row in rows), pool.map(lambda row: self.summary(row, cookie), rows)))
         repos = []
         for project in projects:
-            # A push is evaluated once per jobset (main, main-arm, ...): one run per commit.
+            # A push is evaluated once per jobset (x86_64, aarch64, ...): one run per commit.
             commits = {}
             for row in sorted(by_project.get(project["id"], []), key=lambda row: row["evaluation_time"]):
                 commits.setdefault(row["commit_hash"], []).append(row)

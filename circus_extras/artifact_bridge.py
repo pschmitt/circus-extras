@@ -51,7 +51,7 @@ def items(get, path, **params):
             return
 
 
-def project_outputs(get, revision, project_name="stricknani", pr_number=None, jobset_names=("main", "main-arm")):
+def project_outputs(get, revision, project_name="stricknani", pr_number=None, jobset_names=("x86_64", "aarch64")):
     """Return successful package outputs from the requested jobsets, or None while pending."""
     project = next(p for p in items(get, "projects") if p["name"] == project_name)
     jobsets = {j["name"]: j for j in items(get, f"projects/{project['id']}/jobsets")}
@@ -347,7 +347,7 @@ def main():
             args.publish_prs = True
             args.pr_checks = "build-and-e2e"
         args.project = args.repository.split("/", 1)[1].replace(".", "-")
-        args.jobsets = args.jobsets or ["main", "main-arm"]
+        args.jobsets = args.jobsets or ["x86_64", "aarch64"]
     if not args.jobsets:
         parser.error("--project requires at least one --jobset")
     if args.publish_prs and args.pr_author_ids_file is None:
