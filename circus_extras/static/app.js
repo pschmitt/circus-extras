@@ -452,6 +452,7 @@ function readHash() {
   view.evalId = null;
   view.evalFilter = "all";
   view.jobsFilter = null;
+  view.workerId = page === "workers" && ID.test(id || "") ? id : null;
   if (page === "jobs") view.jobsFilter = FILTERS.some(([key]) => key === id) ? id : "all";
   if ((page === "repo" || page === "project") && ID.test(id || "")) view.repo = id;
   if (page === "eval" && ID.test(id || "")) {
@@ -1292,11 +1293,15 @@ function renderBoard() {
 // The worker that ran a build, by machine id, from the builder sessions on the board
 // (Circus lists them to admins; they include runners that have since disconnected).
 let workerNames = {data: null, names: new Map()};
-function workerName(machineId) {
+function workerById(machineId) {
   if (workerNames.data !== view.data) {
-    workerNames = {data: view.data, names: new Map((view.data?.workers || []).filter(w => w.machine_id).map(w => [w.machine_id, w.name]))};
+    workerNames = {data: view.data, names: new Map((view.data?.workers || []).filter(w => w.machine_id).map(w => [w.machine_id, w]))};
   }
   return workerNames.names.get(machineId) || null;
+}
+
+function workerName(machineId) {
+  return workerById(machineId)?.name || null;
 }
 
 // circus-native-arm-3ffcfa5e27ff -> arm·3ffcfa, circus-5ea65b9b -> 5ea65b9b, rofl-16 -> rofl-16:
@@ -1309,13 +1314,15 @@ function shortWorker(name) {
 
 // Where a build ran: the worker's icon and short name, "cache" for an output that was
 // substituted instead of built, nothing while it waits.
-function workerBadge(job) {
+function workerBadge(job, {card = true} = {}) {
   const node = el("span", "job-worker");
   if (job.agent) {
     const name = workerName(job.agent);
     if (name) {
       node.append(platformIcon(name), el("span", "job-worker-name", shortWorker(name)));
-      node.title = `${job.state === "run" ? "Building" : "Built"} on ${name} (${PLATFORMS[workerPlatform(name)].title})`;
+      // Hover or click: the worker's card, with a link to it on the workers tab.
+      if (card) node.dataset.info = `worker|${job.agent}`;
+      else node.title = name;
     } else {
       node.append(el("span", "job-worker-name", job.agent.slice(0, 8)));
       node.title = `Worker ${job.agent} (not in the builder sessions Circus lists to you)`;
@@ -1482,6 +1489,10 @@ function kindIcon(kind) {
 
 function workerTile(worker) {
   const item = el("div", "worker-item");
+  if (worker.machine_id) {
+    item.dataset.worker = worker.machine_id;
+    if (worker.machine_id === view.workerId) item.classList.add("selected");
+  }
   const row = el("div", "worker");
   const status = el("span", "worker-status", worker.jobs ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status.toLowerCase());
   status.dataset.busy = String(worker.jobs > 0);
@@ -1608,9 +1619,19 @@ function renderWorkers(workers) {
   const details = $("#workers-offline");
   details.hidden = !away.length;
   details.querySelector("summary").textContent = `${away.length} offline worker${away.length === 1 ? "" : "s"} (hidden)`;
+  // A worker linked from a build (#workers/<machine id>) may be offline: show that section.
+  if (view.workerId && away.some(worker => worker.machine_id === view.workerId)) details.open = true;
   if (details.open || !details.dataset.rendered) {
     $("#workers-offline-list").replaceChildren(...away.map(workerTile));
     details.dataset.rendered = "true";
+  }
+  // Scroll to it once per visit, not on every live refresh.
+  if (view.workerId && view.workerScrolled !== view.workerId) {
+    const tile = document.querySelector(`.worker-item[data-worker="${CSS.escape(view.workerId)}"]`);
+    if (tile) {
+      tile.scrollIntoView({block: "center", behavior: "smooth"});
+      view.workerScrolled = view.workerId;
+    }
   }
 }
 
@@ -2610,6 +2631,9 @@ addEventListener("pointerdown", event => { lastPointer = event.pointerType; }, {
 $("#evals").addEventListener("click", event => {
   // A job row opens its log; links inside it keep their own job.
   if (event.target.closest("a") || getSelection()?.toString()) return;
+  // A worker badge opens its card (pinned) instead of the job's log.
+  const badge = event.target.closest(".job-worker[data-info]");
+  if (badge) return pinTip(badge);
   const cell = event.target.closest("button.cell, .job-row");
   if (!cell) return;
   const id = cell.dataset.build || cell.dataset.job;
@@ -2855,8 +2879,31 @@ function labelLink(target) {
   return label ? link(href, "tip-action", label) : null;
 }
 
+function workerContent(machineId) {
+  const worker = workerById(machineId);
+  if (!worker) return [el("div", "tip-note", "This worker is not in the builder sessions Circus lists to you.")];
+  const platform = workerPlatform(worker.name);
+  const title = el("div", "tip-title");
+  title.append(kindIcon(platform), el("span", null, worker.name));
+  const pills = el("div", "tip-pills");
+  const status = el("span", "pill", worker.status === "busy" ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status);
+  status.dataset.state = worker.status === "offline" ? "skip" : worker.status === "busy" ? "run" : "ok";
+  pills.append(status);
+  const parts = [title, el("div", "tip-note", PLATFORMS[platform].title), pills, row("system", worker.system)];
+  if (worker.max_jobs) parts.push(row("slots", `${worker.jobs} of ${worker.max_jobs} in use`));
+  if (worker.load != null) parts.push(row("load", `${worker.load.toFixed(2)}${worker.cpus ? ` / ${worker.cpus} cpu` : ""}`));
+  if (worker.mem_total) parts.push(row("memory", `${bytes(worker.mem_used)} / ${bytes(worker.mem_total)}`));
+  if (worker.succeeded != null || worker.failed != null) parts.push(row("builds", `${fmt(worker.succeeded)} succeeded · ${fmt(worker.failed)} failed`));
+  if (worker.status === "offline" && worker.last_seen) parts.push(row("last seen", ago(worker.last_seen)));
+  const actions = el("div", "tip-actions");
+  actions.append(link(`#workers/${machineId}`, "tip-action", "Worker"));
+  parts.push(actions);
+  return parts;
+}
+
 function infoContent(key, target) {
   const [kind, projectId, name] = key.split("|");
+  if (kind === "worker") return workerContent(projectId);
   const repo = (view.data?.repos || []).find(entry => entry.id === projectId);
   const jobsets = (view.data?.jobsets || []).filter(entry => entry.project_id === projectId);
   const projectName = repo?.name || jobsets[0]?.project || "repository";
@@ -2984,8 +3031,11 @@ function tipContent(target) {
     pill.dataset.state = job.state;
     if (dependencyFailed(job)) pill.dataset.dependency = "true";
     const parts = [el("div", "tip-name", job.name), pill, row("system", job.system || "—")];
-    const worker = workerBadge(job);
-    if (worker.childNodes.length) parts.push(row(job.state === "run" ? "building on" : "built on", worker));
+    const worker = workerBadge(job, {card: false});
+    if (worker.childNodes.length) {
+      const where = job.agent && workerName(job.agent) ? link(`#workers/${job.agent}`, "plain", ...worker.childNodes) : worker;
+      parts.push(row(job.state === "run" ? "building on" : "built on", where));
+    }
     if (evaluation.jobset) parts.push(row("jobset", plainLabel(jobsetInfo(evaluation.project_id, evaluation.jobset))));
     if (job.state === "run") parts.push(row("elapsed", human(jobDuration(job))));
     else if (job.started) parts.push(row("duration", human(jobDuration(job))));

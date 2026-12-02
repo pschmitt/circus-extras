@@ -348,6 +348,10 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .worker-item { border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); overflow: hidden; transition: border-color .15s, background-color .15s; }
 .worker { display: grid; grid-template-columns: minmax(0, 1fr) 140px 220px 100px; gap: 4px 16px; align-items: center; padding: 14px 18px; }
 .worker-item:hover { border-color: #30333b; }
+/* The worker a build links to (#workers/<machine id>). */
+.worker-item.selected { border-color: var(--run); box-shadow: 0 0 0 2px rgba(76, 141, 255, .25); }
+.job-worker[data-info] { cursor: pointer; border-radius: 5px; padding: 1px 4px; margin: -1px -4px; }
+.job-worker[data-info]:hover { background: var(--rule-soft); color: var(--ink); }
 .worker-id { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .worker-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .platform { flex: none; width: 13px; height: 13px; }
