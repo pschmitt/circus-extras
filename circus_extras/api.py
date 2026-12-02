@@ -16,6 +16,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 # Waits between attempts while Circus is down: a restart (with its declarative
 # bootstrap) usually takes 10 to 30 seconds.
 RETRY_DELAYS = (1, 2, 4, 8, 15)
+# Queued builds read for a scaling decision, oldest first.
+QUEUE_ROWS = 3000
 GATEWAY_ERRORS = {502, 503, 504}
 
 
@@ -100,6 +102,29 @@ class Circus:
             if not page["items"]:
                 raise ValueError("Incomplete Circus response")
 
+    def queued(self, *, system=None, rows=QUEUE_ROWS):
+        """Pending builds in the order the queue runner dispatches them.
+
+        The API lists builds newest first. After a burst of new work (a
+        large evaluation, several pull requests at once) the newest rows are
+        mostly builds still waiting for dependencies, and the older,
+        dispatchable ones fall outside any fixed window. Read from the oldest
+        end instead, up to ROWS rows, and sort by priority, then age.
+        """
+        params = {"status": "pending"}
+        if system:
+            params["system"] = system
+        offset = self.get("/builds", offset=0, limit=1, **params)["total"]
+        found = {}
+        while offset > 0 and len(found) < rows:
+            offset = max(0, offset - 100)
+            for build in self.get("/builds", offset=offset, limit=100, **params)["items"]:
+                found.setdefault(build["id"], build)
+        return sorted(
+            found.values(),
+            key=lambda build: (-build.get("priority", 0), build.get("created_at", ""), build["id"]),
+        )
+
     def builds(self, status, *, system=None, limit=100, complete=False):
         params = {"status": status, "limit": min(limit, 100)}
         if system:
@@ -147,7 +172,9 @@ def ready_queue(circus, system, features, scan_limit, target, mandatory=()):
         for build in circus.builds("running", system=system, limit=10_000, complete=True)
     }
     candidates = {}
-    for build in circus.builds("pending", system=system, limit=scan_limit):
+    for build in circus.queued(system=system):
+        if len(candidates) >= scan_limit:
+            break
         required = build.get("effective_features")
         if required is None:
             required = build["required_features"]
@@ -205,8 +232,10 @@ def arm_overflow_queue(circus, worker_client, native_launches, scan_limit, targe
     running = {build["drv_path"] for build in active}
     cutoff = now - timedelta(seconds=grace_seconds)
     seen = set()
-    count = 0
-    for build in circus.builds("pending", system=system, limit=scan_limit):
+    count = checked = 0
+    for build in circus.queued(system=system):
+        if checked >= scan_limit:
+            break
         required = set(build["required_features"])
         if overflow_feature not in required or blocked_feature in required:
             continue
@@ -220,6 +249,7 @@ def arm_overflow_queue(circus, worker_client, native_launches, scan_limit, targe
             or any(mandatory <= features <= supported for supported, mandatory in native_free)
         ):
             continue
+        checked += 1
         dependencies = circus.get(f"/builds/{build['id']}/dependencies")
         if all(dependency["status"] == "succeeded" for dependency in dependencies):
             seen.add(build["drv_path"])

@@ -1,10 +1,15 @@
-"""Give idle x86 builders, KVM agents included, a share of the upstream dispatch batch.
+"""Steer the upstream dispatch order: branch builds first, then idle x86 slots.
 
-Stock Circus fetches only about as many ready rows as there are free slots,
-ordered by priority and then by feature count. Ready ARM builds carry two pool
-features and x86 builds one, so while ARM rows fill that batch, idle x86 and
-KVM agents get nothing. A bump lifts a dependency-ready build that fits an idle
-agent above them.
+Stock Circus dispatches by priority, then by feature count, then by age, and
+every new build starts at priority 0. Pull-request evaluations queue the same
+host closures as the branch, so a few PRs opened at once bury the branch
+behind them. Each queued branch build (an evaluation without a pull request)
+is bumped once, which puts it ahead of every unbumped PR build.
+
+Stock Circus also fetches only about as many ready rows as there are free
+slots. Ready ARM builds carry two pool features and x86 builds one, so while
+ARM rows fill that batch, idle x86 and KVM agents get nothing. A bump lifts a
+dependency-ready build that fits an idle agent above them.
 """
 
 import argparse
@@ -14,7 +19,7 @@ import logging
 from pathlib import Path
 import sqlite3
 from time import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 from uuid import UUID
 
@@ -23,6 +28,8 @@ from .api import Circus, skip_while_circus_down
 
 LOG = logging.getLogger(__name__)
 X86 = "x86_64-linux"
+# Kept this long so a build or evaluation is never looked at twice.
+BRANCH_STATE_SECONDS = 7 * 24 * 3600
 
 
 def free_slots(worker, running, psi_threshold, now):
@@ -60,10 +67,64 @@ def prepare_state(state):
             "singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
             "created_at TEXT NOT NULL, build_id TEXT NOT NULL)"
         )
+        state.execute(
+            "CREATE TABLE IF NOT EXISTS branch_bumps (build_id TEXT PRIMARY KEY, bumped_at REAL NOT NULL)"
+        )
+        state.execute(
+            "CREATE TABLE IF NOT EXISTS evaluations ("
+            "id TEXT PRIMARY KEY, from_branch INTEGER NOT NULL, seen_at REAL NOT NULL)"
+        )
 
 
 def build_key(build):
     return build["created_at"], build["id"]
+
+
+def prefer_branches(circus, bump, state, *, cap=200, scan_limit=5000):
+    """Bump each queued branch build once, so it runs before pull-request builds."""
+    now = time()
+    with state:
+        state.execute("DELETE FROM branch_bumps WHERE bumped_at < ?", (now - BRANCH_STATE_SECONDS,))
+        state.execute("DELETE FROM evaluations WHERE seen_at < ?", (now - BRANCH_STATE_SECONDS,))
+
+    def from_branch(evaluation_id):
+        row = state.execute(
+            "SELECT from_branch FROM evaluations WHERE id = ?", (evaluation_id,),
+        ).fetchone()
+        if row is not None:
+            return bool(row[0])
+        branch = circus.get(f"/evaluations/{evaluation_id}").get("pr_number") is None
+        with state:
+            state.execute("INSERT OR REPLACE INTO evaluations VALUES (?, ?, ?)", (evaluation_id, int(branch), now))
+        return branch
+
+    changed = 0
+    for build in circus.builds("pending", limit=scan_limit):
+        if changed >= cap:
+            break
+        # Aggregates never reach a worker; anything already bumped (by hand,
+        # by the idle-slot pass or here) already runs ahead of PR builds.
+        if build["is_aggregate"] or build["priority"] != 0 or not build.get("evaluation_id"):
+            continue
+        build_id = str(UUID(build["id"]))
+        if state.execute("SELECT 1 FROM branch_bumps WHERE build_id = ?", (build_id,)).fetchone():
+            continue
+        if not from_branch(build["evaluation_id"]):
+            continue
+        # The API increments priority. Record before sending so an interrupted
+        # response or a restart cannot cause a second increment.
+        with state:
+            state.execute("INSERT OR IGNORE INTO branch_bumps VALUES (?, ?)", (build_id, now))
+        try:
+            bump(build_id)
+        except HTTPError as error:
+            # Circus refuses builds that left the queue in the meantime.
+            error.close()
+            if error.code not in {400, 404, 409, 422}:
+                raise
+            continue
+        changed += 1
+    return changed
 
 
 def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=32, scan_limit=500):
@@ -165,6 +226,9 @@ def run(circus, inventory, writer, state_dir, psi_threshold):
     state = sqlite3.connect(state_dir / "attempts.sqlite3")
     try:
         prepare_state(state)
+        branch = prefer_branches(circus, bump, state)
+        if branch:
+            LOG.info("Bumped %d queued branch builds ahead of pull requests", branch)
         changed = nudge(circus, inventory, bump, state, psi_threshold=psi_threshold)
         if changed:
             LOG.info("Bumped %d dependency-ready x86 builds", changed)

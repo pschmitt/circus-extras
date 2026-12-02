@@ -90,9 +90,12 @@ on the private network. Use `autoscaler.extraArgs` to pass `--system`,
 launch threshold. The adapter's count is sufficient for the launch
 decision and can be smaller than the actual ready queue.
 
-The defaults scan at most 100 pending x86-64 builds. The scan checks each
-candidate's required features and dependencies through the stock API.
-Set a larger scan limit for pools where long queues hide ready jobs.
+The adapter reads the queue in dispatch order: by priority, then oldest
+first (up to 3000 pending builds), so a burst of new evaluations cannot hide
+older, ready work. The scan limit (default 100) caps the candidates whose
+dependencies it checks through the stock API, after the cheap feature
+filters. Set a larger scan limit for pools where many compatible candidates
+still wait for dependencies.
 The adapter deliberately reports API errors rather than assuming there
 are no assigned jobs. It cannot make the job check and VM removal atomic.
 

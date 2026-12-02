@@ -268,7 +268,7 @@ in
     };
 
     priorityNudger = {
-      enable = lib.mkEnableOption "bounded priority steering for idle x86 and KVM builders";
+      enable = lib.mkEnableOption "priority steering: branch builds before pull-request builds, and ready builds for idle x86 and KVM builders";
       keyFile = lib.mkOption {
         type = lib.types.str;
         description = "Circus API key with the bump-to-front role.";
@@ -404,7 +404,7 @@ in
       services = lib.mkMerge [
         (lib.mkIf nudger.enable {
           circus-extras-priority-nudger = {
-            description = "Steer ready builds toward idle x86 and KVM workers";
+            description = "Run branch builds before PR builds; steer ready builds toward idle x86 and KVM workers";
             after = [ "circus-server.service" ];
             restartIfChanged = false;
             serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {

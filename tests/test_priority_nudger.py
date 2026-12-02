@@ -4,7 +4,7 @@ from unittest.mock import patch
 from urllib.error import URLError
 from uuid import UUID
 
-from circus_extras.priority_nudger import nudge, prepare_state
+from circus_extras.priority_nudger import nudge, prefer_branches, prepare_state
 
 
 def worker(name, system, jobs, features=(), mandatory=(), max_jobs=2):
@@ -31,6 +31,7 @@ class API:
         ]
         self.rows = [build(1), build(2), build(3)]
         self.blocked = set()
+        self.evaluation_reads = 0
 
     def builds(self, status, **kwargs):
         return (row for row in self.rows if row["status"] == status)
@@ -38,6 +39,9 @@ class API:
     def get(self, path):
         if path == "/admin/builders/sessions/connected":
             return self.workers
+        if path.startswith("/evaluations/"):
+            self.evaluation_reads += 1
+            return {"pr_number": 7 if path.endswith("/pr") else None}
         _, _, build_id, *rest = path.split("/")
         if rest:
             return [{"status": "pending"}] if build_id in self.blocked else []
@@ -132,3 +136,29 @@ class PriorityNudgerTests(TestCase):
         self.api.blocked.remove(self.api.rows[1]["id"])
         self.assertEqual(self.run_nudger(cap=1), 1)
         self.assertEqual(self.bumped[-1], self.api.rows[1]["id"])
+
+    def test_branch_builds_are_bumped_once_ahead_of_pull_requests(self):
+        branch = dict(build(1), evaluation_id="main")
+        pr = dict(build(2), evaluation_id="pr")
+        manual = dict(build(3, priority=10), evaluation_id="main")
+        aggregate = dict(build(4), evaluation_id="main", is_aggregate=True)
+        self.api.rows = [branch, pr, manual, aggregate]
+        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state), 1)
+        self.assertEqual(self.bumped, [branch["id"]])
+        # The bump has not reached the row yet: never bump the same build twice.
+        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state), 0)
+        # Each evaluation is looked up once, then remembered.
+        self.assertEqual(self.api.evaluation_reads, 2)
+
+    def test_branch_bump_skips_builds_that_left_the_queue(self):
+        from urllib.error import HTTPError
+
+        self.api.rows = [dict(build(1), evaluation_id="main"), dict(build(2), evaluation_id="main")]
+
+        def gone_then_ok(build_id):
+            if build_id == self.api.rows[0]["id"]:
+                raise HTTPError("url", 404, "gone", {}, None)
+            self.bumped.append(build_id)
+
+        self.assertEqual(prefer_branches(self.api, gone_then_ok, self.state), 1)
+        self.assertEqual(self.bumped, [self.api.rows[1]["id"]])
