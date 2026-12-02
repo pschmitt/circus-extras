@@ -82,7 +82,7 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 
 /* layout: evaluations + sticky full-height log */
 .layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
-.evals { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.evals { flex: 999 1 640px; min-width: 0; container-type: inline-size; display: flex; flex-direction: column; gap: 12px; }
 .side { flex: 1 1 440px; min-width: 0; position: sticky; top: calc(var(--header) + 16px); }
 .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
 .section-head h2 { font-size: 1.125rem; letter-spacing: -.02em; }
@@ -235,13 +235,19 @@ button.cell:hover { transform: scale(1.25); }
 @keyframes bump-text-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 .job-list { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
 .job-list .empty { border: 0; border-radius: 0; }
-.job-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 200px) 104px 72px 56px; gap: 4px 16px; align-items: start; padding: 10px 16px; border-bottom: 1px solid var(--raised); }
+.job-row { display: grid; grid-template-columns: 92px minmax(180px, 1fr) minmax(0, 200px) minmax(0, 104px) 72px 56px; gap: 4px 16px; align-items: start; padding: 10px 16px; border-bottom: 1px solid var(--raised); }
 .job-row:last-child { border-bottom: 0; }
 .job-row:hover, .job-row.selected { background: var(--raised); }
 .job-row { cursor: pointer; }
 .job-row.selected { box-shadow: inset 2px 0 0 var(--run); }
 .job-row .pill { justify-self: start; margin-top: 1px; }
-.job-row.with-context { grid-template-columns: 92px minmax(0, 1fr) 76px minmax(0, 260px) 104px 72px 56px; }
+.job-row.with-context { grid-template-columns: 92px minmax(180px, 1fr) 76px minmax(0, 260px) minmax(0, 104px) 72px 56px; }
+/* A narrow list (side log, zoom): the name keeps its room, the worker and context columns go first. */
+@container (max-width: 760px) {
+  .job-row { grid-template-columns: 92px minmax(0, 1fr) minmax(0, 160px) 72px 56px; }
+  .job-row.with-context { grid-template-columns: 92px minmax(0, 1fr) 76px 72px 56px; }
+  .job-row > .job-worker, .job-row.with-context > .job-meta { display: none; }
+}
 .job-row > .job-commit, .job-row > .job-meta, .job-row > .job-worker, .job-row > .job-duration, .job-row > .job-log { padding-top: 1px; }
 /* The worker a build ran on: platform icon and short name. */
 .job-worker { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font: 0.75rem var(--mono); color: var(--muted); white-space: nowrap; }
