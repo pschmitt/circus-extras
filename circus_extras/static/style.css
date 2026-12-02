@@ -96,6 +96,10 @@ main { padding-block: 24px 40px; display: flex; flex-direction: column; gap: 24p
 
 /* evaluation card */
 .eval { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+/* The card an evaluation link points at, while that link is hovered. */
+.eval.peek { border-color: var(--run); box-shadow: 0 0 0 2px rgba(76, 141, 255, .35); }
+.eval.peek.pulse { animation: peek 0.9s ease-out; }
+@keyframes peek { 0% { box-shadow: 0 0 0 6px rgba(76, 141, 255, .55); } 100% { box-shadow: 0 0 0 2px rgba(76, 141, 255, .35); } }
 .eval.logged { border-color: color-mix(in srgb, var(--run) 55%, var(--rule)); box-shadow: inset 3px 0 0 var(--run); }
 .eval-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
 .head-left { display: flex; align-items: baseline; gap: 10px; flex: 1 1 320px; min-width: 0; }
@@ -148,6 +152,7 @@ a.ref[data-kind="pr"]:hover { background: rgba(167, 139, 250, .24); }
 .compact-note { flex-basis: 100%; }
 .eval-note a { color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; }
 .eval-note a:hover { color: var(--ink-strong); }
+.eval-note a.sha { border-bottom: 0; font: inherit; padding: 0 5px; }
 a.stat { color: inherit; text-decoration: none; transition: background .15s; }
 a.stat:hover, button.stat:hover { background: var(--raised); }
 button.stat { text-align: left; align-items: stretch; }

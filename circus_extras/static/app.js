@@ -354,12 +354,25 @@ function linkify(text) {
       const target = link(`#${match[1] === "build" ? "build" : "eval"}/${match[2]}`, "mono", match[2].slice(0, 8));
       target.title = match[2];
       parts.push(`${match[1]} `, target);
+      // An evaluation we know: name its commit too, and light up its card on hover.
+      const known = match[1] === "evaluation" ? evaluationById(match[2]) : null;
+      if (match[1] === "evaluation") target.dataset.peek = match[2];
+      if (known?.commit) parts.push(" (", commitLink(known.commit, known.repo_url), ")");
     }
     else parts.push(external(match[0], null, match[0]));
     last = match.index + match[0].length;
   }
   parts.push(text.slice(last));
   return parts.filter(part => part !== "");
+}
+
+// An evaluation from the board, the older pages or the open detail view.
+function evaluationById(id) {
+  for (const rows of [view.data?.evaluations, view.older?.evaluations, view.detail?.evaluations]) {
+    const found = rows?.find(row => row.id === id);
+    if (found) return found;
+  }
+  return null;
 }
 
 function plainText(text) {
@@ -710,6 +723,7 @@ function buildCard(group, effects, {target, filter} = {}) {
   if (group.key && group.key === loggedGroupKey(target)) {
     card.classList.add("logged");
   }
+  if (view.peek && group.evaluations.some(row => row.id === view.peek)) card.classList.add("peek");
   card.append(cardHead(group));
   if (isDetail(group)) {
     card.classList.add("detail");
@@ -721,6 +735,7 @@ function buildCard(group, effects, {target, filter} = {}) {
   const multiple = group.evaluations.length > 1;
   for (const evaluation of group.evaluations) {
     const section = el("div", "jobset");
+    section.dataset.eval = evaluation.id;
     if (!multiple && evaluation.jobset && evaluation.jobset !== group.branch) {
       const label = el("div", "jobset-head");
       label.append(jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset)));
@@ -3029,6 +3044,25 @@ function refreshTip() {
 function tipFor(event) {
   return event.target.closest?.("[data-build], [data-run], [data-forge], [data-info]");
 }
+
+// Hovering an evaluation link ("superseded by evaluation …") lights up that evaluation's card.
+function setPeek(id) {
+  view.peek = id;
+  for (const card of document.querySelectorAll(".eval.peek")) card.classList.remove("peek", "pulse");
+  if (!id) return;
+  for (const section of document.querySelectorAll(`.jobset[data-eval="${CSS.escape(id)}"]`)) {
+    // Pulse once on hover; a live refresh rebuilding the card keeps it lit without pulsing again.
+    section.closest(".eval")?.classList.add("peek", "pulse");
+  }
+}
+document.addEventListener("pointerover", event => {
+  const peek = event.target.closest?.("[data-peek]");
+  if (peek && view.peek !== peek.dataset.peek) setPeek(peek.dataset.peek);
+});
+document.addEventListener("pointerout", event => {
+  const peek = event.target.closest?.("[data-peek]");
+  if (peek && !peek.contains(event.relatedTarget)) setPeek(null);
+});
 
 document.addEventListener("pointerover", event => {
   if (event.pointerType === "touch" || view.tipHover || view.tipPinned) return;
