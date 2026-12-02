@@ -639,31 +639,43 @@ in
         (lib.mkIf adapter.enable {
           circus-extras-autoscaler = common // {
             description = "Circus autoscaler API";
-            serviceConfig = serviceConfig // {
-              LoadCredential =
-                credentials
-                ++ [
-                  "workers:${adapter.workerKeyFile}"
-                  "autoscaler:${adapter.keyFile}"
-                ]
-                ++ lib.optional nativeArm.enable "native:${nativeArm.workerJoinTokenFile}";
-              ExecStart = command adapter.port (
-                [
-                  "--adapter-only"
-                  "--worker-key-file"
-                  "%d/workers"
-                  "--autoscaler-key-file"
-                  "%d/autoscaler"
-                ]
-                ++ lib.optionals nativeArm.enable [
-                  "--native-worker-key-file"
-                  "%d/native"
-                  "--stock-arm-state-file"
-                  nativeState
-                ]
-                ++ adapter.extraArgs
-              );
-            };
+            serviceConfig =
+              serviceConfig
+              // lib.optionalAttrs nativeArm.enable {
+                # The native ARM state lives in the capacity unit's runtime
+                # directory. With DynamicUser that is below the root-only
+                # /run/private, so this unit names the same directory to get
+                # it mounted into its namespace; otherwise every read fails
+                # and the ARM queue answers 502.
+                RuntimeDirectory = nativeName;
+                RuntimeDirectoryMode = "0755";
+                RuntimeDirectoryPreserve = "yes";
+              }
+              // {
+                LoadCredential =
+                  credentials
+                  ++ [
+                    "workers:${adapter.workerKeyFile}"
+                    "autoscaler:${adapter.keyFile}"
+                  ]
+                  ++ lib.optional nativeArm.enable "native:${nativeArm.workerJoinTokenFile}";
+                ExecStart = command adapter.port (
+                  [
+                    "--adapter-only"
+                    "--worker-key-file"
+                    "%d/workers"
+                    "--autoscaler-key-file"
+                    "%d/autoscaler"
+                  ]
+                  ++ lib.optionals nativeArm.enable [
+                    "--native-worker-key-file"
+                    "%d/native"
+                    "--stock-arm-state-file"
+                    nativeState
+                  ]
+                  ++ adapter.extraArgs
+                );
+              };
           };
         })
       ];
