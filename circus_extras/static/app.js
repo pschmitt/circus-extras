@@ -175,6 +175,14 @@ function jobsetInfo(projectId, name, node = el("span", "jobset-ref", name)) {
   return node;
 }
 
+// "<jobset icon+name> · system" for a job row; LEAD puts a " · " in front.
+function jobsetMeta(evaluation, withJobset, system, lead) {
+  const parts = [];
+  if (withJobset && evaluation.jobset) parts.push(jobsetInfo(evaluation.project_id, evaluation.jobset));
+  if (system) parts.push(system);
+  return parts.flatMap((part, index) => index || lead ? [" · ", part] : [part]);
+}
+
 // A repository's logo from GitHub (.github/logo.svg and the like), over a lettered placeholder.
 const logoState = new Map();  // slug -> "ok" | time (ms) the logo last failed to load
 const LOGO_RETRY = 5 * 60 * 1000;
@@ -755,7 +763,7 @@ function buildCard(group, effects, {target, filter} = {}) {
     const notes = el("span", "eval-note compact-note");
     for (const row of group.evaluations) {
       if (notes.childNodes.length) notes.append(" · ");
-      notes.append(`${row.jobset}: `, ...(row.error ? linkify(row.error) : ["superseded by a newer push"]));
+      notes.append(jobsetInfo(row.project_id, row.jobset), ": ", ...(row.error ? linkify(row.error) : ["superseded by a newer push"]));
     }
     card.append(notes);
     return card;
@@ -1401,10 +1409,12 @@ function jobRow(job, evaluation, multiple, target, context = false) {
     if (evaluation.commit) commit.append(commitLink(evaluation.commit, evaluation.repo_url));
     const where = el("span", "job-meta");
     where.append(withLogo(link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"), evaluation.project, evaluation.repo_url),
-      ` · ${[evaluation.jobset, job.system].filter(Boolean).join(" · ")}`);
+      ...jobsetMeta(evaluation, true, job.system, true));
     cells.push(commit, where);
   } else {
-    cells.push(el("span", "job-meta", [multiple ? evaluation.jobset : null, job.system].filter(Boolean).join(" · ")));
+    const meta = el("span", "job-meta");
+    meta.append(...jobsetMeta(evaluation, multiple, job.system, false));
+    cells.push(meta);
   }
   row.append(...cells, workerBadge(job), duration, raw);
   return row;
@@ -1555,7 +1565,7 @@ function workerTile(worker) {
       const where = el("span", "worker-build-meta");
       if (entry.evaluation.commit) where.append(commitLink(entry.evaluation.commit, entry.evaluation.repo_url), " ");
       where.append(withLogo(link(`#eval/${entry.evaluation.id}`, "plain", entry.evaluation.project || "evaluation"), entry.evaluation.project, entry.evaluation.repo_url));
-      if (entry.evaluation.jobset) where.append(` · ${entry.evaluation.jobset}`);
+      if (entry.evaluation.jobset) where.append(" · ", jobsetInfo(entry.evaluation.project_id, entry.evaluation.jobset));
       const elapsed = el("span", "job-duration");
       if (entry.job.started) ticker(elapsed, entry.job.started);
       line.append(el("span", "worker-build-dot"), jobLink, where, elapsed);
@@ -2688,7 +2698,7 @@ function row(label, value) {
   const line = el("div", "tip-row");
   const cell = el("b");
   cell.append(value);
-  line.append(el("span", null, label), cell);
+  line.append(label instanceof Node ? label : el("span", null, label), cell);
   return line;
 }
 
@@ -3008,7 +3018,7 @@ function infoContent(key, target) {
   if (repo?.pass_rate != null) parts.push(row("pass rate", `${repo.pass_rate}% of the last ${runs.filter(run => run.result === "ok" || run.result === "fail").length}`));
   if (repo?.median != null) parts.push(row("median build", human(repo.median)));
   for (const jobset of jobsets) {
-    parts.push(row(jobset.jobset, [jobset.expression, jobset.systems.join(", ")].filter(Boolean).join(" · ")));
+    parts.push(row(plainLabel(jobsetInfo(jobset.project_id, jobset.jobset)), [jobset.expression, jobset.systems.join(", ")].filter(Boolean).join(" · ")));
   }
   actions.append(link(`#repo/${projectId}`, "tip-action", "Evaluations"));
   const own = labelLink(target);
