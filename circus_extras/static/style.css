@@ -519,6 +519,9 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur
 .tip-row { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); }
 .tip-row b { font: 500 0.75rem var(--mono); color: var(--ink); text-align: right; }
 .tip-where { display: inline-flex; align-items: center; gap: 8px; }
+.tip-worker { display: inline-flex; align-items: center; gap: 6px; }
+.tip-title.tip-worker { display: flex; gap: 7px; }
+.tip-worker .platform { width: 14px; height: 14px; }
 .tip-where.wrap { flex-wrap: wrap; justify-content: flex-end; gap: 4px 6px; }
 .tip-row .ref { font-size: 0.6875rem; }
 .pill.verified { cursor: help; }

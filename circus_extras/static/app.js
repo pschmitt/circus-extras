@@ -2883,7 +2883,7 @@ function workerContent(machineId) {
   const worker = workerById(machineId);
   if (!worker) return [el("div", "tip-note", "This worker is not in the builder sessions Circus lists to you.")];
   const platform = workerPlatform(worker.name);
-  const title = el("div", "tip-title");
+  const title = el("div", "tip-title tip-worker");
   title.append(kindIcon(platform), el("span", null, worker.name));
   const pills = el("div", "tip-pills");
   const status = el("span", "pill", worker.status === "busy" ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status);
@@ -3033,7 +3033,7 @@ function tipContent(target) {
     const parts = [el("div", "tip-name", job.name), pill, row("system", job.system || "—")];
     const worker = workerBadge(job, {card: false});
     if (worker.childNodes.length) {
-      const where = job.agent && workerName(job.agent) ? link(`#workers/${job.agent}`, "plain", ...worker.childNodes) : worker;
+      const where = job.agent && workerName(job.agent) ? link(`#workers/${job.agent}`, "plain tip-worker", ...worker.childNodes) : worker;
       parts.push(row(job.state === "run" ? "building on" : "built on", where));
     }
     if (evaluation.jobset) parts.push(row("jobset", plainLabel(jobsetInfo(evaluation.project_id, evaluation.jobset))));
