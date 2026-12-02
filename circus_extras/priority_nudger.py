@@ -18,7 +18,7 @@ from urllib.error import URLError
 from urllib.request import Request
 from uuid import UUID
 
-from .api import Circus
+from .api import Circus, skip_while_circus_down
 
 
 LOG = logging.getLogger(__name__)
@@ -172,6 +172,7 @@ def run(circus, inventory, writer, state_dir, psi_threshold):
         state.close()
 
 
+@skip_while_circus_down
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--circus-url", required=True)

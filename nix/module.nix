@@ -48,6 +48,9 @@ let
     );
   capacityService = kind: name: {
     description = "Reconcile native ${kind} workers for stock Circus";
+    # Timer jobs: a system switch must not start them while it restarts
+    # circus-server; the timer runs them again shortly.
+    restartIfChanged = false;
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
@@ -403,11 +406,13 @@ in
           circus-extras-priority-nudger = {
             description = "Steer ready builds toward idle x86 and KVM workers";
             after = [ "circus-server.service" ];
+            restartIfChanged = false;
             serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
               Type = "oneshot";
               StateDirectory = "circus-extras-priority-nudger";
               StateDirectoryMode = "0700";
-              TimeoutStartSec = "45s";
+              # Waits up to 30 s for a restarting Circus before it skips the run.
+              TimeoutStartSec = "2min";
               LoadCredential = credentials ++ [
                 "workers:${adapter.workerKeyFile}"
                 "priority:${nudger.keyFile}"
@@ -434,6 +439,7 @@ in
           # Circus sends circus/jobset/* statuses only through its static-token GitHub channel.
           circus-extras-jobset-statuses = {
             description = "Post Circus jobset commit statuses";
+            restartIfChanged = false;
             after = [ "network-online.target" ];
             wants = [ "network-online.target" ];
             serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {
@@ -515,6 +521,7 @@ in
         (lib.mkIf comments.enable {
           circus-extras-pr-comments = {
             description = "Synchronize Circus pull request status comments";
+            restartIfChanged = false;
             after = [ "network-online.target" ];
             wants = [ "network-online.target" ];
             serviceConfig = builtins.removeAttrs serviceConfig [ "Restart" ] // {

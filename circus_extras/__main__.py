@@ -768,9 +768,10 @@ def main():
         parser.error("--bump-key-file requires --user-sessions to tell who may bump")
     if options.native_worker_key_file and not options.autoscaler_key_file:
         parser.error("--native-worker-key-file requires the autoscaler worker inventory")
-    circus = Circus(options.circus_url, options.api_key_file)
-    worker_client = Circus(options.circus_url, options.worker_key_file)
-    bump_client = Circus(options.circus_url, options.bump_key_file) if options.bump_key_file else None
+    # The dashboard answers at once while Circus restarts; its next refresh tries again.
+    circus = Circus(options.circus_url, options.api_key_file, retry_delays=())
+    worker_client = Circus(options.circus_url, options.worker_key_file, retry_delays=())
+    bump_client = Circus(options.circus_url, options.bump_key_file, retry_delays=()) if options.bump_key_file else None
     if options.api_key_file and not options.adapter_only:
         board = BOARDS.setdefault(id(circus), Board(circus))
         Thread(target=keep_warm, args=(board,), daemon=True).start()

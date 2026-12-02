@@ -12,7 +12,7 @@ from time import time
 from urllib.parse import quote
 from uuid import uuid4
 
-from .api import Circus, ready_queue
+from .api import Circus, ready_queue, skip_while_circus_down
 from .github_webhook import SLUG
 from .github import GitHub
 
@@ -136,6 +136,7 @@ def reconcile(args, circus, builders, github):
         })
 
 
+@skip_while_circus_down
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--circus-url", required=True)

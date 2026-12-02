@@ -3,10 +3,45 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from functools import wraps
+from http.client import RemoteDisconnected
 import json
 from pathlib import Path
+import sys
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+# Waits between attempts while Circus is down: a restart (with its declarative
+# bootstrap) usually takes 10 to 30 seconds.
+RETRY_DELAYS = (1, 2, 4, 8, 15)
+GATEWAY_ERRORS = {502, 503, 504}
+
+
+class CircusUnavailable(Exception):
+    """Circus did not answer, even after waiting for it."""
+
+
+def unavailable(error):
+    """Whether ERROR means Circus is down or restarting, not that the request was wrong."""
+    if isinstance(error, HTTPError):
+        return error.code in GATEWAY_ERRORS
+    if isinstance(error, URLError):
+        return isinstance(error.reason, (ConnectionError, TimeoutError, OSError))
+    return isinstance(error, (ConnectionError, TimeoutError, RemoteDisconnected))
+
+
+def skip_while_circus_down(main):
+    """For timer jobs: a run that cannot reach Circus is skipped, not failed; the timer runs it again."""
+    @wraps(main)
+    def run(*args, **kwargs):
+        try:
+            return main(*args, **kwargs)
+        except CircusUnavailable as error:
+            print(f"{error}; skipping this run", file=sys.stderr)
+            return 0
+    return run
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -15,7 +50,7 @@ class NoRedirects(HTTPRedirectHandler):
 
 
 class Circus:
-    def __init__(self, url, key_file=None):
+    def __init__(self, url, key_file=None, retry_delays=RETRY_DELAYS):
         parsed = urlsplit(url)
         if (
             parsed.scheme not in {"http", "https"}
@@ -29,6 +64,7 @@ class Circus:
         self.url = url.rstrip("/") + "/api/v1"
         self.key_file = Path(key_file) if key_file else None
         self.opener = build_opener(NoRedirects())
+        self.retry_delays = tuple(retry_delays)
 
     def open(self, path, *, cookie=None, timeout=15, **params):
         url = self.url + path
@@ -39,7 +75,15 @@ class Circus:
             headers["Cookie"] = cookie
         elif self.key_file is not None:
             headers["Authorization"] = "Bearer " + self.key_file.read_text().strip()
-        return self.opener.open(Request(url, headers=headers), timeout=timeout)
+        for delay in (*self.retry_delays, None):
+            try:
+                return self.opener.open(Request(url, headers=headers), timeout=timeout)
+            except (URLError, ConnectionError, TimeoutError, RemoteDisconnected) as error:
+                if not unavailable(error):
+                    raise
+                if delay is None:
+                    raise CircusUnavailable(f"Circus is unavailable ({error})") from error
+                sleep(delay)
 
     def get(self, path, *, cookie=None, **params):
         with self.open(path, cookie=cookie, **params) as response:

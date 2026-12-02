@@ -24,7 +24,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from uuid import UUID
 
-from .api import Circus
+from .api import Circus, skip_while_circus_down
 from .github import GitHub
 from .github_webhook import repository_slug
 
@@ -251,6 +251,7 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
     return int(failed)
 
 
+@skip_while_circus_down
 def main():
     parser = ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--circus-url", required=True)
