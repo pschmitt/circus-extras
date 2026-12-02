@@ -75,6 +75,8 @@ def job(build):
         "aggregate": bool(build.get("is_aggregate")),
         "error": (build.get("error_message") or "")[:300],
         "log": has_log(build),
+        # The worker that built it (none when the output came from a cache).
+        "agent": build.get("agent_machine_id"),
     }
 
 

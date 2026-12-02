@@ -227,14 +227,18 @@ button.cell:hover { transform: scale(1.25); }
 @keyframes bump-text-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 .job-list { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
 .job-list .empty { border: 0; border-radius: 0; }
-.job-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 220px) 72px 56px; gap: 4px 16px; align-items: start; padding: 10px 16px; border-bottom: 1px solid var(--raised); }
+.job-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 200px) 104px 72px 56px; gap: 4px 16px; align-items: start; padding: 10px 16px; border-bottom: 1px solid var(--raised); }
 .job-row:last-child { border-bottom: 0; }
 .job-row:hover, .job-row.selected { background: var(--raised); }
 .job-row { cursor: pointer; }
 .job-row.selected { box-shadow: inset 2px 0 0 var(--run); }
 .job-row .pill { justify-self: start; margin-top: 1px; }
-.job-row.with-context { grid-template-columns: 92px minmax(0, 1fr) 76px minmax(0, 280px) 72px 56px; }
-.job-row > .job-commit, .job-row > .job-meta, .job-row > .job-duration, .job-row > .job-log { padding-top: 1px; }
+.job-row.with-context { grid-template-columns: 92px minmax(0, 1fr) 76px minmax(0, 260px) 104px 72px 56px; }
+.job-row > .job-commit, .job-row > .job-meta, .job-row > .job-worker, .job-row > .job-duration, .job-row > .job-log { padding-top: 1px; }
+/* The worker a build ran on: platform icon and short name. */
+.job-worker { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font: 0.75rem var(--mono); color: var(--muted); white-space: nowrap; }
+.job-worker-name { overflow: hidden; text-overflow: ellipsis; }
+.job-worker.cached { color: var(--faint); font-style: italic; }
 .job-commit { justify-self: start; }
 .job-row .job-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list-note { margin: 0; font-size: 0.75rem; color: var(--muted); }
@@ -575,7 +579,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .cell { width: 16px; height: 16px; }
   .job-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .job-row .job-main { grid-column: 1 / -1; grid-row: 2; }
-  .job-row .job-meta { display: none; }
+  .job-row .job-meta, .job-row .job-worker { display: none; }
   .job-row.with-context { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .job-row.with-context .job-log { display: none; }
   .worker { grid-template-columns: minmax(0, 1fr) auto; }

@@ -1289,6 +1289,45 @@ function renderBoard() {
   $("#evals").replaceChildren(...(cards.length ? cards : [empty]), more);
 }
 
+// The worker that ran a build, by machine id, from the builder sessions on the board
+// (Circus lists them to admins; they include runners that have since disconnected).
+let workerNames = {data: null, names: new Map()};
+function workerName(machineId) {
+  if (workerNames.data !== view.data) {
+    workerNames = {data: view.data, names: new Map((view.data?.workers || []).filter(w => w.machine_id).map(w => [w.machine_id, w.name]))};
+  }
+  return workerNames.names.get(machineId) || null;
+}
+
+// circus-native-arm-3ffcfa5e27ff -> arm·3ffcfa, circus-5ea65b9b -> 5ea65b9b, rofl-16 -> rofl-16:
+// the icon already tells GitHub runner, rworker VM and server apart.
+function shortWorker(name) {
+  const native = name.match(/^circus-native-(arm|kvm)-([0-9a-f]{6})/);
+  if (native) return `${native[1]}·${native[2]}`;
+  return name.match(/^(?:circus|rworker)-(.+)$/)?.[1] || name;
+}
+
+// Where a build ran: the worker's icon and short name, "cache" for an output that was
+// substituted instead of built, nothing while it waits.
+function workerBadge(job) {
+  const node = el("span", "job-worker");
+  if (job.agent) {
+    const name = workerName(job.agent);
+    if (name) {
+      node.append(platformIcon(name), el("span", "job-worker-name", shortWorker(name)));
+      node.title = `${job.state === "run" ? "Building" : "Built"} on ${name} (${PLATFORMS[workerPlatform(name)].title})`;
+    } else {
+      node.append(el("span", "job-worker-name", job.agent.slice(0, 8)));
+      node.title = `Worker ${job.agent} (not in the builder sessions Circus lists to you)`;
+    }
+  } else if (job.state === "ok" && !job.aggregate) {
+    node.classList.add("cached");
+    node.textContent = "cache";
+    node.title = "Not built here: the output came from a binary cache or an earlier build";
+  }
+  return node;
+}
+
 function jobRow(job, evaluation, multiple, target, context = false) {
   const row = el("div", context ? "job-row with-context" : "job-row");
   row.dataset.job = job.id;
@@ -1329,7 +1368,7 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   } else {
     cells.push(el("span", "job-meta", [multiple ? evaluation.jobset : null, job.system].filter(Boolean).join(" · ")));
   }
-  row.append(...cells, duration, raw);
+  row.append(...cells, workerBadge(job), duration, raw);
   return row;
 }
 
@@ -2945,6 +2984,8 @@ function tipContent(target) {
     pill.dataset.state = job.state;
     if (dependencyFailed(job)) pill.dataset.dependency = "true";
     const parts = [el("div", "tip-name", job.name), pill, row("system", job.system || "—")];
+    const worker = workerBadge(job);
+    if (worker.childNodes.length) parts.push(row(job.state === "run" ? "building on" : "built on", worker));
     if (evaluation.jobset) parts.push(row("jobset", plainLabel(jobsetInfo(evaluation.project_id, evaluation.jobset))));
     if (job.state === "run") parts.push(row("elapsed", human(jobDuration(job))));
     else if (job.started) parts.push(row("duration", human(jobDuration(job))));
