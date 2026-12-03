@@ -13,6 +13,7 @@ let
   cache = cfg.s3Cache;
   webhook = cfg.githubWebhook;
   nudger = cfg.priorityNudger;
+  tuning = cfg.serverTuning;
   nativeName = "circus-extras-native-capacity";
   kvmName = "circus-extras-native-kvm-capacity";
   nativeState = "/run/${nativeName}/overflow.json";
@@ -277,6 +278,24 @@ in
         type = lib.types.number;
         default = 60;
         description = "Maximum worker CPU, memory or I/O pressure for steering.";
+      };
+    };
+
+    serverTuning = {
+      enable = lib.mkEnableOption ''
+        fixes for a stock Circus server on this host: an index that lets its
+        binary cache answer narinfo lookups without scanning the whole
+        narinfo_cache table, and a higher open-files limit for circus-server
+      '';
+      database = lib.mkOption {
+        type = lib.types.str;
+        default = "circus";
+        description = "Local PostgreSQL database of the Circus server.";
+      };
+      openFilesLimit = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 65536;
+        description = "LimitNOFILE for circus-server.service; every cache and API client holds a socket.";
       };
     };
 
@@ -676,6 +695,38 @@ in
                   ++ adapter.extraArgs
                 );
               };
+          };
+        })
+        (lib.mkIf tuning.enable {
+          circus-server.serviceConfig.LimitNOFILE = tuning.openFilesLimit;
+          circus-extras-narinfo-index = {
+            description = "Index Circus narinfo lookups by store path prefix";
+            # circus-server creates narinfo_cache in its migrations.
+            after = [
+              "postgresql-setup.service"
+              "circus-server.service"
+            ];
+            requires = [ "postgresql-setup.service" ];
+            wantedBy = [ "circus-server.service" ];
+            serviceConfig = {
+              Type = "oneshot";
+              User = "postgres";
+              RemainAfterExit = true;
+              Restart = "on-failure";
+              RestartSec = "30s";
+              ExecStart = lib.escapeShellArgs [
+                (lib.getExe' config.services.postgresql.package "psql")
+                "-X"
+                "--no-password"
+                "--quiet"
+                "--set"
+                "ON_ERROR_STOP=1"
+                "--dbname"
+                tuning.database
+                "--file"
+                "${../ops/narinfo-index.sql}"
+              ];
+            };
           };
         })
       ];
