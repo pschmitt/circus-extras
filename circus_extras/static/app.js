@@ -1352,7 +1352,8 @@ function renderBoard() {
   const page = view.older.key === olderKey() ? view.older : null;
   const loadingRepo = view.repo && page?.loading && !cards.length;
   const more = el("div", "load-more");
-  if (page?.loading) more.append(loadingNote("Loading older evaluations…"));
+  // While a repository's first page loads, the empty-list note carries the only spinner.
+  if (page?.loading) { if (!loadingRepo) more.append(loadingNote("Loading older evaluations…")); }
   else if (page && !page.more) more.append(el("span", "muted small", "That's all of them."));
   else {
     const button = el("button", "load-more-button", page?.error ? `Couldn't load (${page.error}); try again` : "Load older evaluations");
