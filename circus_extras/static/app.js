@@ -65,7 +65,7 @@ const view = {
   detail: null,           // {id, evaluations, effects, at} fetched for evaluations not on the board
   selected: null,         // build id picked by the viewer
   follow: true,
-  log: {id: null, state: null, stream: null, lines: 0},
+  log: {id: null, state: null, stream: null, lines: 0, warnFor: null},
   extra: new Map(),       // builds opened by permalink that are not on the board
   cardFilters: new Map(),  // group key -> job name filter typed into that card
   cardFilterOpen: new Set(),  // group keys whose filter is expanded while still empty
@@ -2248,6 +2248,7 @@ function flushLines() {
   logBody.insertBefore(fragment, cursor);
   trimLog(cursor);
   if (atEnd) logBody.scrollTop = logBody.scrollHeight;
+  if (view.log.warnFor && view.log.warnFor === view.log.id && firstWarning()) view.log.warnFor = null;
 }
 
 // Drop the oldest whole lines beyond MAX_LOG_LINES in one range deletion.
@@ -2399,6 +2400,23 @@ function logMeta(job, owner) {
     parts.push(" · ", jump);
   }
   meta.replaceChildren(...parts);
+}
+
+// Opens a job's log at its first warning; a log still loading jumps once the line arrives.
+function showWarnings(id) {
+  const loaded = view.log.id === id && logBody.querySelector(".l-warn");
+  view.log.warnFor = loaded ? null : id;
+  tail(id);
+  if (loaded) firstWarning();
+}
+
+function firstWarning() {
+  const line = logBody.querySelector(".l-warn");
+  if (!line) return false;
+  for (const flashed of logBody.querySelectorAll(".flash")) flashed.classList.remove("flash");
+  line.scrollIntoView({block: "start", behavior: "smooth"});
+  line.classList.add("flash");
+  return true;
 }
 
 // Scrolls the log to the first warning below the top of the view, then wraps around.
@@ -3234,8 +3252,11 @@ function tipContent(target) {
       withLogo(el("span", "tip-repo-name", evaluation.project), evaluation.project, evaluation.repo_url));
     parts.push(row("commit", where));
     if (job.warnings) {
-      const count = el("span", "tip-warn");
+      const count = el("button", "tip-warn");
+      count.type = "button";
       count.append(warnIcon(), warningText(job.warnings));
+      count.title = "Open the log at the first warning";
+      count.addEventListener("click", () => showWarnings(job.id));
       parts.push(row("log", count));
     }
     if (job.error) parts.push(el("div", "tip-error", plainText(job.error).slice(0, 400)));

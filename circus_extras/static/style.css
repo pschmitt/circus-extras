@@ -193,6 +193,8 @@ button.cell:hover { transform: scale(1.25); }
 .filter[data-state="warn"][aria-current="true"] b { color: var(--bg); }
 .job-warn { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font: 600 0.6875rem var(--mono); color: var(--warn); background: rgba(245, 165, 36, .12); padding: 1px 7px; border-radius: 999px; }
 .tip-row .tip-warn { display: inline-flex; align-items: center; gap: 5px; color: var(--warn); }
+button.tip-warn { font: inherit; background: none; border: 0; padding: 1px 4px; margin: -1px -4px; border-radius: 5px; cursor: pointer; }
+button.tip-warn:hover, button.tip-warn:focus-visible { background: var(--rule-soft); text-decoration: underline; }
 .log-warn { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); border-radius: 4px; padding: 0 3px; }
 .log-warn:hover { background: rgba(245, 165, 36, .14); text-decoration: underline; }
 @keyframes flash { from { background: rgba(245, 165, 36, .35); } }
