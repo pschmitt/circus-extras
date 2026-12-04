@@ -624,7 +624,16 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .cell { width: 16px; height: 16px; }
   .job-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .job-row .job-main { grid-column: 1 / -1; grid-row: 2; }
-  .job-row .job-meta, .job-row .job-worker { display: none; }
+  /* Jobset, system and worker move to a third line instead of vanishing. */
+  .job-row > .job-meta, .job-row.with-context > .job-meta { display: block; }
+  .job-row > .job-worker { display: inline-flex; }
+  /* Both span the flexible column, so neither widens the duration/log column;
+     the meta keeps clear of the worker name on the right. */
+  .job-row .job-meta { grid-column: 1 / -1; grid-row: 3; min-width: 0; padding-top: 0; }
+  .job-row:has(> .job-worker:not(:empty)) > .job-meta { padding-right: 15ch; }
+  .job-row .job-worker { grid-column: 2 / -1; grid-row: 3; justify-self: end; max-width: 14ch; padding-top: 0; }
+  .job-row.with-context > .job-meta.stacked { display: flex; flex-direction: row; flex-wrap: wrap; }
+  .job-row .job-meta.stacked .job-meta-line + .job-meta-line::before { content: " · "; white-space: pre; }
   .job-row.with-context { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .job-row.with-context .job-log { display: none; }
   .worker { grid-template-columns: minmax(0, 1fr) auto; }
