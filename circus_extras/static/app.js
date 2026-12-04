@@ -1622,7 +1622,12 @@ function workerTile(worker) {
   if (worker.load != null) facts.push(`load ${worker.load.toFixed(2)}${worker.cpus ? ` / ${worker.cpus} cpu` : ""}`);
   if (worker.mem_total) facts.push(`mem ${bytes(worker.mem_used)} / ${bytes(worker.mem_total)}`);
   if (worker.status === "offline" && worker.last_seen) facts.push(`seen ${ago(worker.last_seen)}`);
-  if (facts.length) name.append(el("span", "worker-facts", facts.join(" · ")));
+  if (facts.length) {
+    // One span per fact: on phones each fact gets its own line (style.css).
+    const line = el("span", "worker-facts");
+    line.append(...facts.map(fact => el("span", "worker-fact", fact)));
+    name.append(line);
+  }
   row.append(name, el("span", "worker-system", worker.system), pips, status);
   item.append(row);
   if (worker.running?.length) {

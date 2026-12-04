@@ -386,6 +386,11 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .platform-openstack { fill: #ed1944; }
 .platform-server { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .worker-facts { padding-left: 21px; font: 0.6875rem var(--mono); color: var(--faint); }
+.worker-fact + .worker-fact::before { content: " · "; }
+@media (max-width: 760px) {
+  .worker-fact { display: block; }
+  .worker-fact + .worker-fact::before { content: none; }
+}
 .worker-builds { display: flex; flex-direction: column; gap: 6px; padding: 10px 18px 12px 21px; border-top: 1px solid var(--rule-soft); background: var(--panel); }
 .worker-build { display: grid; grid-template-columns: 8px minmax(0, 1fr) minmax(0, 320px) 72px; gap: 10px; align-items: center; font-size: 0.75rem; }
 .worker-build-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: breathe 1.2s ease-in-out infinite; }
