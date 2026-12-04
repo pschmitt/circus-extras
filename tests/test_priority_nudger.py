@@ -15,12 +15,15 @@ def worker(name, system, jobs, features=(), mandatory=(), max_jobs=2):
     }
 
 
-def build(number, priority=0, features=()):
-    return {
+def build(number, priority=0, features=(), system=None):
+    row = {
         "id": str(UUID(int=number)), "drv_path": f"drv-{number}", "status": "pending",
         "is_aggregate": False, "priority": priority, "created_at": "2026-01-01T00:00:00Z",
         "required_features": list(features),
     }
+    if system:
+        row["system"] = system
+    return row
 
 
 class API:
@@ -136,6 +139,37 @@ class PriorityNudgerTests(TestCase):
         self.api.blocked.remove(self.api.rows[1]["id"])
         self.assertEqual(self.run_nudger(cap=1), 1)
         self.assertEqual(self.bumped[-1], self.api.rows[1]["id"])
+
+    def test_lifts_x86_above_branch_bumped_arm_builds(self):
+        arm = ("circus-extras-native-arm", "circus-extras-qemu-arm")
+        self.api.rows = [
+            build(1, priority=10, features=arm, system="aarch64-linux"),
+            build(2, priority=10),
+            build(3),
+        ]
+        self.assertEqual(self.run_nudger(), 2)
+        # Branch-bumped x86 needs one bump to pass ARM at 10, an unbumped one two.
+        self.assertEqual(self.bumped.count(self.api.rows[1]["id"]), 1)
+        self.assertEqual(self.bumped.count(self.api.rows[2]["id"]), 2)
+        self.assertNotIn(self.api.rows[0]["id"], self.bumped)
+
+    def test_builds_above_other_systems_are_left_alone(self):
+        arm = ("circus-extras-native-arm",)
+        self.api.rows = [build(1, priority=10, features=arm, system="aarch64-linux"), build(2, priority=20)]
+        self.assertEqual(self.run_nudger(), 0)
+        self.assertFalse(self.bumped)
+
+    def test_retries_a_lift_that_did_not_land_from_a_fresh_read(self):
+        arm = ("circus-extras-native-arm",)
+        self.api.rows = [build(1, priority=10, features=arm, system="aarch64-linux"), build(2)]
+        target = self.api.rows[1]
+        self.assertEqual(self.run_nudger(), 1)
+        self.assertEqual(self.run_nudger(), 0)
+        # Pretend one of the two bumps landed, and the retry window passed.
+        target["priority"] = 10
+        self.state.execute("UPDATE attempts SET attempted_at = 0")
+        self.assertEqual(self.run_nudger(), 1)
+        self.assertEqual(self.bumped.count(target["id"]), 3)
 
     def test_branch_builds_are_bumped_once_ahead_of_pull_requests(self):
         branch = dict(build(1), evaluation_id="main")

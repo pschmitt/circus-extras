@@ -8,8 +8,11 @@ is bumped once, which puts it ahead of every unbumped PR build.
 
 Stock Circus also fetches only about as many ready rows as there are free
 slots. Ready ARM builds carry two pool features and x86 builds one, so while
-ARM rows fill that batch, idle x86 and KVM agents get nothing. A bump lifts a
-dependency-ready build that fits an idle agent above them.
+ARM rows fill that batch, idle x86 and KVM agents get nothing. The branch pass
+lifts ARM builds too, so one bump is not enough: a dependency-ready build that
+fits an idle agent is bumped until its priority is above every pending build of
+another system. Those builds cannot take an x86 slot, so the ceiling only moves
+when ARM priorities do, and lifted builds never raise it.
 """
 
 import argparse
@@ -30,6 +33,17 @@ LOG = logging.getLogger(__name__)
 X86 = "x86_64-linux"
 # Kept this long so a build or evaluation is never looked at twice.
 BRANCH_STATE_SECONDS = 7 * 24 * 3600
+# Each call to the bump API adds this much priority.
+BUMP_STEP = 10
+# A lift that has not landed after this long is retried from a fresh read.
+LIFT_RETRY_SECONDS = 120
+
+
+def bumps_needed(priority, ceiling):
+    """Bumps that take ``priority`` strictly above ``ceiling``."""
+    if priority > ceiling:
+        return 0
+    return (ceiling - priority) // BUMP_STEP + 1
 
 
 def free_slots(worker, running, psi_threshold, now):
@@ -127,7 +141,7 @@ def prefer_branches(circus, bump, state, *, cap=200, scan_limit=5000):
     return changed
 
 
-def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=32, scan_limit=500):
+def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=32, scan_limit=5000):
     try:
         workers = inventory.get("/admin/builders/sessions/connected")
     except URLError as error:
@@ -148,27 +162,38 @@ def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=32, scan_limi
     if not slots:
         return 0
 
-    # An accepted or ambiguous bump may still be waiting for dispatch.
-    recent = state.execute("SELECT build_id FROM attempts WHERE attempted_at >= ?", (now - 120,))
-    outstanding = {row[0] for row in recent if circus.get(f"/builds/{row[0]}")["status"] == "pending"}
+    with state:
+        state.execute("DELETE FROM attempts WHERE attempted_at < ?", (now - BRANCH_STATE_SECONDS,))
+    # A lift that may still be waiting for dispatch.
+    recent = {
+        row[0] for row in state.execute(
+            "SELECT build_id FROM attempts WHERE attempted_at >= ?", (now - LIFT_RETRY_SECONDS,),
+        )
+    }
+    outstanding = {build_id for build_id in recent if circus.get(f"/builds/{build_id}")["status"] == "pending"}
     budget = min(cap - len(outstanding), len(slots) - len(outstanding))
     if budget <= 0:
         return 0
     seen = {b["drv_path"] for b in running}
-    pending = sorted(
-        circus.builds("pending", system=X86, limit=scan_limit),
-        key=lambda b: (-b["priority"], *build_key(b)),
-    )
+    pending, others = [], []
+    for build in circus.builds("pending", limit=scan_limit):
+        (pending if build.get("system") in (X86, None) else others).append(build)
+    # Pending builds of other systems never take an x86 slot. Stock Circus
+    # ranks them ahead whenever their priority is at least as high (they carry
+    # more features), so a lifted build must end up strictly above them.
+    ceiling = max((b["priority"] for b in others if not b["is_aggregate"]), default=0)
+    ceiling = max(ceiling, 0)
+    pending.sort(key=lambda b: (-b["priority"], *build_key(b)))
 
     cursor = state.execute("SELECT created_at, build_id FROM scan_cursor").fetchone()
-    prioritized = [build for build in pending if build["priority"] > 0]
-    ordinary = [build for build in pending if build["priority"] == 0]
+    ahead = [build for build in pending if build["priority"] > ceiling]
+    behind = [build for build in pending if build["priority"] <= ceiling]
     if cursor:
-        ordinary.sort(key=lambda build: build_key(build) <= cursor)
+        behind.sort(key=lambda build: build_key(build) <= cursor)
 
     changed = checked = 0
     last_checked = None
-    for build in prioritized + ordinary:
+    for build in ahead + behind:
         if changed >= budget or checked >= 64 or not slots:
             break
         build_id = str(UUID(build["id"]))
@@ -178,31 +203,33 @@ def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=32, scan_limi
         slot = next((i for i, worker in enumerate(slots) if fits(build, worker)), None)
         if slot is None:
             continue
-        if build["priority"] == 0 and state.execute(
-            "SELECT 1 FROM attempts WHERE build_id = ?", (build_id,),
-        ).fetchone():
+        lift = build["priority"] <= ceiling
+        if lift and build_id in recent:
             continue
         checked += 1
-        if build["priority"] == 0:
+        if lift:
             last_checked = build_key(build)
         if any(d["status"] != "succeeded" for d in circus.get(f"/builds/{build_id}/dependencies")):
             continue
         slots.pop(slot)
         seen.add(drv)
-        if build["priority"] != 0:
+        if not lift:
             continue
+        # Count from a fresh read: an earlier lift may have landed after its
+        # response was lost.
         current = circus.get(f"/builds/{build_id}")
-        if current["status"] != "pending" or current["priority"] != 0:
+        if current["status"] != "pending":
             continue
-        # The API increments priority. Record before sending so an interrupted
-        # response or a service restart cannot cause a second increment.
+        needed = bumps_needed(current["priority"], ceiling)
+        if not needed:
+            continue
+        # Record before sending so an interrupted response or a restart waits
+        # LIFT_RETRY_SECONDS and then rereads the priority instead of guessing.
         with state:
-            inserted = state.execute(
-                "INSERT OR IGNORE INTO attempts VALUES (?, ?)", (build_id, now),
-            ).rowcount
-        if inserted:
+            state.execute("INSERT OR REPLACE INTO attempts VALUES (?, ?)", (build_id, now))
+        for _ in range(needed):
             bump(build_id)
-            changed += 1
+        changed += 1
     if last_checked:
         with state:
             state.execute("INSERT OR REPLACE INTO scan_cursor VALUES (1, ?, ?)", last_checked)
@@ -231,7 +258,7 @@ def run(circus, inventory, writer, state_dir, psi_threshold):
             LOG.info("Bumped %d queued branch builds ahead of pull requests", branch)
         changed = nudge(circus, inventory, bump, state, psi_threshold=psi_threshold)
         if changed:
-            LOG.info("Bumped %d dependency-ready x86 builds", changed)
+            LOG.info("Lifted %d dependency-ready x86 builds above other systems", changed)
     finally:
         state.close()
 
