@@ -2,7 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import json
 import os
+from pathlib import Path
 import re
 from threading import Lock
 from time import monotonic, time
@@ -75,6 +77,7 @@ def job(build):
         "aggregate": bool(build.get("is_aggregate")),
         "error": (build.get("error_message") or "")[:300],
         "log": has_log(build),
+        "warnings": warnings(build),
         # The worker that built it (none when the output came from a cache).
         "agent": build.get("agent_machine_id"),
     }
@@ -100,10 +103,92 @@ def has_log(build):
     return bool(LOGS_DIR) and os.path.dirname(path) == str(LOGS_DIR).rstrip("/") and os.access(path, os.R_OK)
 
 
+# Warnings in a build log, counted as Circus's own log view counts them: nix messages
+# at the warning level, and build output lines that start with "warning:" or "warn:"
+# or contain " warning:".
+WARN_SCAN_LIMIT = 32 * 1024 * 1024   # bytes of one log that are scanned
+WARN_CACHE = 20000                   # finished builds whose count is remembered
+WARN_CANDIDATE = re.compile(rb"(?im)^.*warn.*$")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+warning_counts = {}
+
+
+def warning_line(text):
+    text = ANSI.sub("", text).strip().lower()
+    return text.startswith(("warning:", "warn:")) or " warning:" in text
+
+
+def count_warnings(body):
+    """The number of warnings in a build log's text bytes."""
+    count = 0
+    # Most lines say nothing about warnings: only the few that mention one are parsed.
+    for match in WARN_CANDIDATE.finditer(body):
+        line = match[0].decode("utf-8", "replace").rstrip("\r")
+        if not line.startswith("@nix "):
+            count += warning_line(line)
+            continue
+        try:
+            event = json.loads(line[5:])
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("action") == "msg":
+            count += event.get("level") == 1
+        elif event.get("action") == "result" and event.get("type") in {101, 107}:
+            fields = event.get("fields") or []
+            count += bool(fields) and isinstance(fields[0], str) and warning_line(fields[0])
+    return count
+
+
+def warnings(build):
+    """How many warnings a finished build logged, or None when its log cannot be read here.
+
+    Circus does not report warnings, so the dashboard counts them in the log files in
+    LOGS_DIR, once per build: a finished build's log does not change.
+    """
+    if build["status"] in {"pending", "running"} or not LOGS_DIR:
+        return None
+    if build["id"] in warning_counts:
+        return warning_counts[build["id"]]
+    path = build.get("log_path")
+    count = None
+    if path:
+        try:
+            file = Path(path).resolve()
+            if file.parent == Path(LOGS_DIR).resolve() and file.is_file():
+                with file.open("rb") as handle:
+                    count = count_warnings(decompress_log(handle.read(WARN_SCAN_LIMIT)))
+        except Exception:   # unreadable, or a compressed log cut off at the limit
+            count = None
+    while len(warning_counts) >= WARN_CACHE:
+        warning_counts.pop(next(iter(warning_counts)), None)
+    warning_counts[build["id"]] = count
+    return count
+
+
+def decompress_log(body):
+    """A build log as a binary cache stores it (zstd, bzip2, xz, gzip or plain) as text bytes."""
+    if body.startswith(b"\x28\xb5\x2f\xfd"):
+        from compression import zstd
+        return zstd.decompress(body)
+    if body.startswith(b"BZh"):
+        import bz2
+        return bz2.decompress(body)
+    if body.startswith(b"\xfd7zXZ\x00"):
+        import lzma
+        return lzma.decompress(body)
+    if body.startswith(b"\x1f\x8b"):
+        import gzip
+        return gzip.decompress(body)
+    return body
+
+
 def summarize(evaluation, jobs):
-    counts = {"ok": 0, "fail": 0, "run": 0, "queued": 0, "skip": 0}
+    counts = {"ok": 0, "fail": 0, "run": 0, "queued": 0, "skip": 0, "warn": 0}
     for row in jobs:
         counts[row["state"]] += 1
+        counts["warn"] += bool(row.get("warnings"))
     eval_status = evaluation["status"]
     started = [row["started"] for row in jobs if row["started"]]
     completed = [row["completed"] for row in jobs if row["completed"]]

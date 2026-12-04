@@ -129,7 +129,7 @@ class BoardTests(unittest.TestCase):
         ]
         result = summarize({"status": "completed", "started_at": None, "evaluation_time": None}, jobs)
         self.assertEqual(result, {"result": "ok", "finished": True, "duration": 300,
-                                  "counts": {"ok": 2, "fail": 0, "run": 0, "queued": 0, "skip": 0}})
+                                  "counts": {"ok": 2, "fail": 0, "run": 0, "queued": 0, "skip": 0, "warn": 0}})
         running = summarize({"status": "completed"}, [{"state": "run", "started": 1.0, "completed": None}])
         self.assertEqual((running["result"], running["finished"], running["duration"]), ("run", False, None))
 
@@ -408,3 +408,46 @@ class BuildLogRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WarningCountTest(unittest.TestCase):
+    def test_counts_warnings_like_circus(self):
+        from circus_extras.board import count_warnings
+        log = b"\n".join([
+            b"warning: plain line",
+            b"src/main.rs:3: warning: unused variable",
+            b"\x1b[33mwarning:\x1b[0m coloured",
+            b"no warnings here",
+            b"Warnings were not counted",
+            b'@nix {"action":"msg","level":1,"msg":"warning: Git tree is dirty"}',
+            b'@nix {"action":"msg","level":0,"msg":"error: warning about nothing"}',
+            b'@nix {"action":"result","id":1,"type":101,"fields":["warning: from the builder"]}',
+            b'@nix {"action":"result","id":1,"type":101,"fields":["building, no warn"]}',
+            b"@nix {broken warn",
+        ])
+        self.assertEqual(count_warnings(log), 5)
+
+    def test_reads_each_finished_log_once(self):
+        import tempfile
+        from circus_extras import board as board_module
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "b1.log"
+            log.write_bytes(b"warning: one\nwarning: two\n")
+            old = board_module.LOGS_DIR
+            board_module.LOGS_DIR = directory
+            board_module.warning_counts.clear()
+            try:
+                row = {**build("b1", "succeeded"), "log_path": str(log)}
+                self.assertEqual(board_module.warnings(row), 2)
+                log.write_bytes(b"")
+                self.assertEqual(board_module.warnings(row), 2)
+                self.assertIsNone(board_module.warnings({**build("b2", "running"), "log_path": str(log)}))
+                outside = {**build("b3", "failed"), "log_path": "/etc/passwd"}
+                self.assertIsNone(board_module.warnings(outside))
+                job = board_module.job({**build("b4", "failed"), "log_path": str(log)})
+                self.assertEqual(job["warnings"], 0)
+                self.assertEqual(summarize(evaluation("e"), [
+                    {**board_module.job(row), "warnings": 2}, job])["counts"]["warn"], 1)
+            finally:
+                board_module.LOGS_DIR = old
+                board_module.warning_counts.clear()

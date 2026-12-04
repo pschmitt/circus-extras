@@ -38,7 +38,17 @@ function rootFailure(job, evaluation) {
   }
   return {job: current === job ? null : current, name: current?.name, hops: seen.size};
 }
-const FILTERS = [["all", "all"], ["fail", "failed"], ["run", "running"], ["queued", "queued"], ["ok", "succeeded"], ["skip", "cancelled"]];
+const FILTERS = [["all", "all"], ["fail", "failed"], ["warn", "with warnings"], ["run", "running"], ["queued", "queued"], ["ok", "succeeded"], ["skip", "cancelled"]];
+
+// Whether a job is shown under an evaluation's filter: a state, or "warn" for jobs that logged warnings.
+function inFilter(job, filter) {
+  if (!filter || filter === "all") return true;
+  return filter === "warn" ? job.warnings > 0 : job.state === filter;
+}
+
+function warningText(count) {
+  return `${count} warning${count === 1 ? "" : "s"}`;
+}
 
 const view = {
   rateRan: (() => { try { return localStorage.getItem("rate-mode") !== "all"; } catch { return true; } })(),
@@ -493,8 +503,8 @@ function groupEvaluations(evaluations) {
   return [...groups.values()].map(group => {
     const rows = group.evaluations;
     const first = rows[0];
-    const counts = {ok: 0, fail: 0, run: 0, queued: 0, skip: 0};
-    for (const row of rows) for (const key in counts) counts[key] += row.counts[key];
+    const counts = {ok: 0, fail: 0, run: 0, queued: 0, skip: 0, warn: 0};
+    for (const row of rows) for (const key in counts) counts[key] += row.counts[key] || 0;
     const durations = rows.map(row => row.duration);
     return {
       ...group,
@@ -729,9 +739,10 @@ function matrix(evaluation, target, filter, match) {
     const cell = el("button", `cell s-${job.state}`);
     cell.type = "button";
     cell.dataset.build = job.id;
-    cell.setAttribute("aria-label", `${job.name}, ${STATE_LABEL[job.state]}`);
+    cell.setAttribute("aria-label", `${job.name}, ${STATE_LABEL[job.state]}${job.warnings ? `, ${warningText(job.warnings)}` : ""}`);
+    if (job.warnings) cell.classList.add("warned");
     if (job.id === target?.id) cell.classList.add("selected");
-    if (filter && filter !== "all" && job.state !== filter) cell.classList.add("dim");
+    if (!inFilter(job, filter)) cell.classList.add("dim");
     grid.append(cell);
   }
   return grid;
@@ -849,6 +860,13 @@ function buildCard(group, effects, {target, filter} = {}) {
     countLink(group, "queued", `${c.queued} queued`),
     duration,
   );
+  // Only when some job warned: the fixed columns above stay as they are.
+  if (c.warn) {
+    const warned = countLink(group, "warn", warnIcon(), String(c.warn));
+    warned.classList.add("warned");
+    warned.title = `${c.warn} job${c.warn === 1 ? "" : "s"} logged warnings`;
+    stats.prepend(warned);
+  }
   foot.append(progress, stats, effectChips(effects[group.commit], group));
   foot.querySelector('[data-state="fail"]').classList.toggle("failed", c.fail > 0);
   card.append(foot);
@@ -1435,6 +1453,12 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   name.dataset.job = job.id;
   const main = el("span", "job-main");
   main.append(name);
+  if (job.warnings) {
+    const warned = el("span", "job-warn");
+    warned.append(warnIcon(), String(job.warnings));
+    warned.title = `${warningText(job.warnings)} in the log`;
+    main.append(warned);
+  }
   if (job.error) {
     const error = el("span", "job-error", plainText(job.error));
     error.title = plainText(job.error);
@@ -1504,7 +1528,7 @@ function renderDetail() {
   const order = {fail: 0, run: 1, queued: 2, skip: 3, ok: 4};
   const rows = group.evaluations
     .flatMap(evaluation => evaluation.jobs.map(job => ({job, evaluation})))
-    .filter(({job}) => filter === "all" || job.state === filter)
+    .filter(({job}) => inFilter(job, filter))
     .filter(({job}) => !jobMatcher(view.cardFilters.get(group.key)) || jobMatcher(view.cardFilters.get(group.key))(job))
     .sort((a, b) => order[a.job.state] - order[b.job.state] || dependencyFailed(a.job) - dependencyFailed(b.job) || a.job.name.localeCompare(b.job.name));
   for (const {job, evaluation} of rows) list.append(jobRow(job, evaluation, multiple, target));
@@ -2349,7 +2373,35 @@ function logMeta(job, owner) {
   if (job.state === "run" && job.started) ticker(duration, job.started);
   else if (job.started) duration.textContent = human(jobDuration(job));
   if (job.started) parts.push(" · ", duration);
+  if (job.warnings) {
+    const jump = el("button", "log-warn");
+    jump.type = "button";
+    jump.append(warnIcon(), warningText(job.warnings));
+    jump.title = "Jump to the next warning";
+    jump.addEventListener("click", nextWarning);
+    parts.push(" · ", jump);
+  }
   meta.replaceChildren(...parts);
+}
+
+// Scrolls the log to the first warning below the top of the view, then wraps around.
+function nextWarning() {
+  const lines = [...logBody.querySelectorAll(".l-warn")];
+  if (!lines.length) return;
+  const top = logBody.getBoundingClientRect().top;
+  const next = lines.find(line => line.getBoundingClientRect().top > top + 4) || lines[0];
+  for (const line of logBody.querySelectorAll(".flash")) line.classList.remove("flash");
+  next.scrollIntoView({block: "start", behavior: "smooth"});
+  next.classList.add("flash");
+}
+
+function warnIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "warn-icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = '<path d="M8 1.8 15 14H1z"/><path d="M8 6.2v3.6M8 11.6v.1"/>';
+  return svg;
 }
 
 const ALL_STREAMS = 4;       // live logs at once; the browser allows six connections per host
@@ -3164,6 +3216,11 @@ function tipContent(target) {
     where.append(plainLabel(commitLink(evaluation.commit, evaluation.repo_url)), " ",
       withLogo(el("span", "tip-repo-name", evaluation.project), evaluation.project, evaluation.repo_url));
     parts.push(row("commit", where));
+    if (job.warnings) {
+      const count = el("span", "tip-warn");
+      count.append(warnIcon(), warningText(job.warnings));
+      parts.push(row("log", count));
+    }
     if (job.error) parts.push(el("div", "tip-error", plainText(job.error).slice(0, 400)));
     const actions = el("div", "tip-actions");
     if (job.state !== "queued") {

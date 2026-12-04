@@ -11,7 +11,7 @@ images use. Keep VM retirement in rworker for those agents.
 
 | Behavior | Stock or external implementation | Remaining work |
 | --- | --- | --- |
-| Dashboard | Use the stock API for builds, projects, dependencies, workers and logs. | Exercise the dashboard against a test instance behind the existing SSO policy. |
+| Dashboard | Use the stock API for builds, projects, dependencies, workers and logs. Count build warnings in the log files, which needs read access to the log directory (`circusLogs.group`). | Exercise the dashboard against a test instance behind the existing SSO policy. |
 | Native VM scale-up | Scan pending builds for the requested system and count compatible ready derivations. | Compare decisions against a production-shaped backlog. The stock operator queue samples pending work and does not provide a ready count. |
 | VM scale-down | rworker requires a quiet period. The adapter reads the full sessions list and compares it with running build assignments. | A scheduler drain operation would prevent new assignments between the final check and worker deletion. |
 | Native-first QEMU overflow | rworker provisions the VM. Keep the scheduler's overflow report and final native-capacity check. | Upstream equivalent required to preserve that policy exactly. |

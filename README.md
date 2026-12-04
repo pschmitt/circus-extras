@@ -12,7 +12,8 @@
 ## Features
 
 - **Build dashboard** shows each recent evaluation as a grid of its jobs
-  (hover for details, click to tail the log), Circus totals, per-repository
+  (hover for details, click to tail the log; an amber corner marks a job
+  that logged warnings), Circus totals, per-repository
   history with median duration and pass rate, workers and publishing status.
   It updates live over server-sent events and works on phones.
 - **Autoscaler adapter** exposes ready demand and assigned jobs to rworker.

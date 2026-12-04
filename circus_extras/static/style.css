@@ -182,6 +182,19 @@ button.cell:hover { transform: scale(1.25); }
 .s-skip { background: var(--skip); }
 .cell.selected { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink-strong); }
 .s-queued.selected { box-shadow: inset 0 0 0 1.5px var(--queued), 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink-strong); }
+/* A job that logged warnings: an amber corner on its square. */
+.cell.warned { background-image: linear-gradient(225deg, var(--warn) 0 5px, transparent 5px); }
+.warn-icon { display: inline-block; flex: none; width: 1em; height: 1em; vertical-align: -0.125em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.count.warned { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
+.filter[data-state="warn"] b { color: var(--warn); }
+.filter[data-state="warn"][aria-current="true"] { background: var(--warn); border-color: var(--warn); color: var(--bg); }
+.filter[data-state="warn"][aria-current="true"] b { color: var(--bg); }
+.job-warn { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font: 600 0.6875rem var(--mono); color: var(--warn); background: rgba(245, 165, 36, .12); padding: 1px 7px; border-radius: 999px; }
+.tip-row .tip-warn { display: inline-flex; align-items: center; gap: 5px; color: var(--warn); }
+.log-warn { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); border-radius: 4px; padding: 0 3px; }
+.log-warn:hover { background: rgba(245, 165, 36, .14); text-decoration: underline; }
+@keyframes flash { from { background: rgba(245, 165, 36, .35); } }
+.log-body .flash { animation: flash 1.6s ease-out; }
 /* Fixed columns for the counts, so every card's progress bar has the same width. */
 .eval-foot { display: grid; grid-template-columns: minmax(120px, 1fr) 66ch; align-items: center; gap: 8px 18px; font: 0.75rem var(--mono); color: var(--muted); }
 .eval-stats { display: flex; justify-content: flex-end; gap: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }

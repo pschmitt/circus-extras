@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
 from .badge import Badges, svg as badge_svg
 from . import board as board_module
-from .board import Board
+from .board import Board, decompress_log
 from .bump import build_to_front, evaluation_to_front, may_bump
 from .forge_meta import BRANCH, SHA, SLUG, ForgeMeta, github_slug
 from .github import GitHub
@@ -52,23 +52,6 @@ LIVE_LOG_IDLE = 2        # seconds of silence that end a snapshot of a live log
 LIVE_LOG_LIMIT = 8 * 1024 * 1024
 CACHE_LOG_LIMIT = 32 * 1024 * 1024
 DRV_PATH = re.compile(r"/nix/store/([0-9a-z]{32}-[A-Za-z0-9+._?=-]{1,200}\.drv)")
-
-
-def decompress_log(body):
-    """A build log as a binary cache stores it (zstd, bzip2, xz, gzip or plain) as text bytes."""
-    if body.startswith(b"\x28\xb5\x2f\xfd"):
-        from compression import zstd
-        return zstd.decompress(body)
-    if body.startswith(b"BZh"):
-        import bz2
-        return bz2.decompress(body)
-    if body.startswith(b"\xfd7zXZ\x00"):
-        import lzma
-        return lzma.decompress(body)
-    if body.startswith(b"\x1f\x8b"):
-        import gzip
-        return gzip.decompress(body)
-    return body
 
 
 def reused_log(build, directory):
