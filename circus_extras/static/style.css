@@ -391,8 +391,10 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
   .worker-fact { display: block; }
   .worker-fact + .worker-fact::before { content: none; }
 }
-.worker-builds { display: flex; flex-direction: column; gap: 6px; padding: 10px 18px 12px 21px; border-top: 1px solid var(--rule-soft); background: var(--panel); }
-.worker-build { display: grid; grid-template-columns: 8px minmax(0, 1fr) minmax(0, 320px) 72px; gap: 10px; align-items: center; font-size: 0.75rem; }
+/* One grid for all builds of a worker: each row is a subgrid, so the commit,
+   repository and jobset columns line up whatever the repository name. */
+.worker-builds { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto minmax(0, max-content) minmax(0, max-content) 72px; column-gap: 10px; row-gap: 6px; padding: 10px 18px 12px 21px; border-top: 1px solid var(--rule-soft); background: var(--panel); }
+.worker-build { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; font-size: 0.75rem; }
 .worker-build-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: breathe 1.2s ease-in-out infinite; }
 .worker-job { font: 500 0.75rem var(--mono); color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worker-job:hover { color: var(--ink-strong); text-decoration: underline; }
@@ -622,7 +624,7 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .job-row.with-context { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .job-row.with-context .job-log { display: none; }
   .worker { grid-template-columns: minmax(0, 1fr) auto; }
-  .worker-build { grid-template-columns: 8px minmax(0, 1fr) auto; }
+  .worker-builds { grid-template-columns: 8px minmax(0, 1fr) auto; }
   .worker-build-meta { display: none; }
   .worker-builds { padding-left: 19px; padding-right: 14px; }
   .worker { padding: 12px 14px; }

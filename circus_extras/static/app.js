@@ -1640,13 +1640,17 @@ function workerTile(worker) {
         event.preventDefault();
         openBuild(entry);
       });
-      const where = el("span", "worker-build-meta");
-      if (entry.evaluation.commit) where.append(commitLink(entry.evaluation.commit, entry.evaluation.repo_url), " ");
-      where.append(withLogo(link(`#eval/${entry.evaluation.id}`, "plain", entry.evaluation.project || "evaluation"), entry.evaluation.project, entry.evaluation.repo_url));
-      if (entry.evaluation.jobset) where.append(" · ", jobsetInfo(entry.evaluation.project_id, entry.evaluation.jobset));
+      // Commit, repository and jobset each get a column of the list's
+      // subgrid, so they line up across rows (style.css).
+      const commit = el("span", "worker-build-meta worker-build-commit");
+      if (entry.evaluation.commit) commit.append(commitLink(entry.evaluation.commit, entry.evaluation.repo_url));
+      const project = el("span", "worker-build-meta worker-build-project");
+      project.append(withLogo(link(`#eval/${entry.evaluation.id}`, "plain", entry.evaluation.project || "evaluation"), entry.evaluation.project, entry.evaluation.repo_url));
+      const jobset = el("span", "worker-build-meta worker-build-jobset");
+      if (entry.evaluation.jobset) jobset.append(jobsetInfo(entry.evaluation.project_id, entry.evaluation.jobset));
       const elapsed = el("span", "job-duration");
       if (entry.job.started) ticker(elapsed, entry.job.started);
-      line.append(el("span", "worker-build-dot"), jobLink, where, elapsed);
+      line.append(el("span", "worker-build-dot"), jobLink, commit, project, jobset, elapsed);
       list.append(line);
     }
     item.append(list);
