@@ -1480,9 +1480,17 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   if (context) {
     const commit = el("span", "job-commit");
     if (evaluation.commit) commit.append(commitLink(evaluation.commit, evaluation.repo_url));
-    const where = el("span", "job-meta");
-    where.append(withLogo(link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"), evaluation.project, evaluation.repo_url),
-      ...jobsetMeta(evaluation, true, job.system, true));
+    // Repository, jobset and system stack, one per line: the row is
+    // several lines tall anyway, and none of them gets cut off.
+    const where = el("span", "job-meta stacked");
+    const lines = [withLogo(link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"), evaluation.project, evaluation.repo_url)];
+    if (evaluation.jobset) lines.push(jobsetInfo(evaluation.project_id, evaluation.jobset));
+    if (job.system) lines.push(job.system);
+    for (const part of lines) {
+      const line = el("span", "job-meta-line");
+      line.append(part);
+      where.append(line);
+    }
     cells.push(commit, where);
   } else {
     const meta = el("span", "job-meta");
