@@ -444,8 +444,12 @@ class WarningCountTest(unittest.TestCase):
                 self.assertIsNone(board_module.warnings({**build("b2", "running"), "log_path": str(log)}))
                 outside = {**build("b3", "failed"), "log_path": "/etc/passwd"}
                 self.assertIsNone(board_module.warnings(outside))
+                # b4 reused b1's output: b1's warnings are not b4's.
                 job = board_module.job({**build("b4", "failed"), "log_path": str(log)})
-                self.assertEqual(job["warnings"], 0)
+                self.assertIsNone(job["warnings"])
+                own = Path(directory) / "b5.log"
+                own.write_bytes(b"no warnings\n")
+                self.assertEqual(board_module.warnings({**build("b5", "failed"), "log_path": str(own)}), 0)
                 self.assertEqual(summarize(evaluation("e"), [
                     {**board_module.job(row), "warnings": 2}, job])["counts"]["warn"], 1)
             finally:

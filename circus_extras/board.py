@@ -142,12 +142,16 @@ def count_warnings(body):
 
 
 def warnings(build):
-    """How many warnings a finished build logged, or None when its log cannot be read here.
+    """How many warnings a finished build logged, or None when it logged none of its own.
 
     Circus does not report warnings, so the dashboard counts them in the log files in
-    LOGS_DIR, once per build: a finished build's log does not change.
+    LOGS_DIR, once per build: a finished build's log does not change. A build whose output
+    Circus reused points log_path at the log of the earlier build that produced it; those
+    warnings are that build's, possibly from an older configuration, and are not counted.
     """
     if build["status"] in {"pending", "running"} or not LOGS_DIR:
+        return None
+    if build["id"] not in (build.get("log_path") or ""):
         return None
     if build["id"] in warning_counts:
         return warning_counts[build["id"]]
