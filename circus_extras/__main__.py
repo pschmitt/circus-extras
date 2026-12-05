@@ -18,7 +18,7 @@ from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, rea
 from .badge import Badges, svg as badge_svg
 from . import board as board_module
 from .board import Board, decompress_log
-from .bump import build_to_front, evaluation_to_front, may_bump
+from .bump import BOOSTS, build_to_front, evaluation_to_front, may_bump
 from .forge_meta import BRANCH, SHA, SLUG, ForgeMeta, github_slug
 from .github import GitHub
 from .native_capacity import worker_pool
@@ -268,6 +268,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, content_type, body)
             elif path == "/board":
                 self.json(self.board_data())
+            elif path == "/board/boosts":
+                # Bumped build IDs for the native capacity units: they may start
+                # workers beyond their cap for these.
+                self.json({"builds": BOOSTS.active()})
             elif path == "/board/me":
                 self.json({"can_bump": self.can_bump()})
             elif path == "/board/stream":
@@ -328,7 +332,8 @@ class Handler(BaseHTTPRequestHandler):
             elif (match := BUILD_LINK.fullmatch(path)):
                 self.redirect("/#build/" + match[1])
             elif (match := EVALUATION_LINK.fullmatch(path)):
-                # /bump only points at the bump button: a link must not bump by itself.
+                # The server never bumps on a GET: /bump opens the dashboard, whose
+                # script bumps once for a signed-in user allowed to (same-origin POST).
                 suffix = {None: "", "bump": "/queued/bump"}.get(match[2], f"/{match[2]}")
                 self.redirect("/#eval/" + match[1] + suffix)
             elif getattr(self.options, "public_badges", False) and (match := BADGE.fullmatch(path)):
@@ -372,7 +377,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(403, "Your Circus account may not bump builds")
                 return
             move = build_to_front if match[1] == "builds" else evaluation_to_front
-            self.json({"bumped": move(self.circus, self.bump_client, self.dashboard_cookie(), match[2])})
+            bumped = move(self.circus, self.bump_client, self.dashboard_cookie(), match[2], BOOSTS)
+            self.json({"bumped": bumped})
         except HTTPError as error:
             status = error.code if error.code in {401, 403, 404} else 502
             error.close()

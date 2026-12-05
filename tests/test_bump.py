@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from circus_extras.__main__ import Handler
-from circus_extras.bump import build_to_front, evaluation_to_front, may_bump
+from circus_extras.bump import Boosts, build_to_front, evaluation_to_front, may_bump
 
 
 def build(name, priority=0, status="pending", evaluation="e1", aggregate=False):
@@ -139,3 +139,9 @@ class BumpRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_boosts_expire(self):
+        boosts = Boosts(seconds=60)
+        boosts.add(["b", "a"], now=1000)
+        self.assertEqual(boosts.active(now=1059), ["a", "b"])
+        self.assertEqual(boosts.active(now=1060), [])

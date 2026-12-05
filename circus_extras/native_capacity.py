@@ -9,7 +9,9 @@ import math
 from pathlib import Path
 import re
 from time import time
+from urllib.error import URLError
 from urllib.parse import quote
+from urllib.request import urlopen
 from uuid import uuid4
 
 from .api import Circus, ready_queue, skip_while_circus_down
@@ -19,6 +21,8 @@ from .github import GitHub
 
 ACTIVE = {"queued", "in_progress", "waiting", "requested", "pending"}
 LAUNCH_GRACE = 600
+# Workers a dashboard bump may start beyond the pool's cap.
+BOOST_WORKERS = 2
 
 
 @dataclass(frozen=True)
@@ -82,12 +86,41 @@ def active_runs(github, repository, workflow, pool):
     return matching
 
 
-def calculate(ready, workers, active, now, vm_cap, slots):
+def calculate(ready, workers, active, now, vm_cap, slots, boosted=0):
     free = sum(workers.values())
     waiting = sum(now - start < LAUNCH_GRACE for name, start in active.items() if name not in workers)
     shortage = max(0, ready - free - waiting * slots)
-    slots_to_create = min(max(0, vm_cap - len(active)), math.ceil(shortage / slots))
-    return waiting, slots_to_create
+    create = min(max(0, vm_cap - len(active)), math.ceil(shortage / slots))
+    # Bumped builds that would still wait may start up to BOOST_WORKERS more.
+    boost_shortage = max(0, boosted - free - (waiting + create) * slots)
+    boost_room = max(0, vm_cap + BOOST_WORKERS - len(active) - create)
+    create += min(boost_room, math.ceil(boost_shortage / slots))
+    return waiting, create
+
+
+def boosted_ready(circus, pool, url, running_drvs):
+    """Bumped builds of this pool that could start right now."""
+    if url is None:
+        return 0
+    try:
+        with urlopen(url, timeout=5) as response:
+            build_ids = json.load(response)["builds"]
+    except (URLError, OSError, ValueError, KeyError):
+        return 0
+    allowed, mandatory = set(pool.supported), set(pool.mandatory)
+    drvs = set()
+    for build_id in build_ids[:BOOST_WORKERS * pool.slots * 8]:
+        build = circus.get(f"/builds/{build_id}")
+        required = set(build.get("effective_features") or build["required_features"])
+        if (
+            build["status"] != "pending" or build["is_aggregate"] or build.get("system") != pool.system
+            or not required <= allowed or not mandatory <= required
+            or build["drv_path"] in running_drvs or build["drv_path"] in drvs
+        ):
+            continue
+        if all(row["status"] == "succeeded" for row in circus.get(f"/builds/{build_id}/dependencies")):
+            drvs.add(build["drv_path"])
+    return len(drvs)
 
 
 def reconcile(args, circus, builders, github):
@@ -102,10 +135,8 @@ def reconcile(args, circus, builders, github):
     }
     active.update(pending)
 
-    running = Counter(
-        build.get("agent_machine_id")
-        for build in circus.builds("running", system=pool.system, limit=10_000, complete=True)
-    )
+    running_builds = list(circus.builds("running", system=pool.system, limit=10_000, complete=True))
+    running = Counter(build.get("agent_machine_id") for build in running_builds)
     workers = {}
     for worker in builders.get("/admin/builders/sessions/connected"):
         if worker_pool(worker["name"]) == pool:
@@ -116,7 +147,8 @@ def reconcile(args, circus, builders, github):
 
     target = args.max_workers * pool.slots
     ready = ready_queue(circus, pool.system, pool.supported, args.scan_limit, target, pool.mandatory)[0]["count"]
-    waiting, desired = calculate(ready, workers, active, now, args.max_workers, pool.slots)
+    boosted = boosted_ready(circus, pool, args.boost_url, {build["drv_path"] for build in running_builds})
+    waiting, desired = calculate(ready, workers, active, now, args.max_workers, pool.slots, boosted)
     if state_file is not None:
         write_json(state_file, {"inflight": waiting, "updated_at": now})
     write_json(reservation_file, pending)
@@ -150,6 +182,7 @@ def main():
     parser.add_argument("--kind", choices=POOLS, default="arm")
     parser.add_argument("--max-workers", type=int)
     parser.add_argument("--scan-limit", type=int, default=100)
+    parser.add_argument("--boost-url", help="Dashboard list of bumped builds that may exceed the worker cap")
     args = parser.parse_args()
     if args.max_workers is None:
         args.max_workers = 4 if args.kind == "arm" else 2

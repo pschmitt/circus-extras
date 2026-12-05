@@ -1,5 +1,7 @@
 """Move queued builds, and the queued builds they wait for, to the front of the queue."""
 
+from threading import Lock
+from time import time
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -8,6 +10,33 @@ STEP = 10           # priority that one Circus bump adds
 SCAN = 2000         # newest pending builds searched for the highest priority
 MAX_BUILDS = 500    # queued builds one request may bump, dependencies included
 BUMPERS = {"admin", "bump-to-front"}
+BOOST_SECONDS = 20 * 60  # how long a bump may start workers beyond the usual cap
+
+
+class Boosts:
+    """Builds bumped from the dashboard. The native capacity units read them and
+    start workers beyond their cap, so a bumped build starts now instead of
+    after a running build finishes."""
+
+    def __init__(self, seconds=BOOST_SECONDS):
+        self.seconds = seconds
+        self.lock = Lock()
+        self.until = {}
+
+    def add(self, build_ids, now=None):
+        expires = (time() if now is None else now) + self.seconds
+        with self.lock:
+            for build_id in build_ids:
+                self.until[build_id] = expires
+
+    def active(self, now=None):
+        now = time() if now is None else now
+        with self.lock:
+            self.until = {key: value for key, value in self.until.items() if value > now}
+            return sorted(self.until)
+
+
+BOOSTS = Boosts()
 
 
 def may_bump(circus, cookie):
@@ -40,11 +69,14 @@ def with_dependencies(circus, cookie, builds):
     return list(found.values())
 
 
-def to_front(circus, writer, cookie, builds):
+def to_front(circus, writer, cookie, builds, boosts=None):
     """Raise every queued build above the highest priority in the queue."""
     targets = with_dependencies(circus, cookie, builds)
     if not targets:
         return 0
+    if boosts is not None:
+        # Builds already at the front count too: the user asked for them now.
+        boosts.add(build["id"] for build in targets if not build["is_aggregate"])
     chosen = {build["id"] for build in targets}
     top = max((build["priority"] for build in pending(circus, cookie, SCAN) if build["id"] not in chosen),
               default=0)
@@ -74,9 +106,10 @@ def to_front(circus, writer, cookie, builds):
     return bumped
 
 
-def build_to_front(circus, writer, cookie, build_id):
-    return to_front(circus, writer, cookie, [circus.get(f"/builds/{build_id}", cookie=cookie)])
+def build_to_front(circus, writer, cookie, build_id, boosts=None):
+    return to_front(circus, writer, cookie, [circus.get(f"/builds/{build_id}", cookie=cookie)], boosts)
 
 
-def evaluation_to_front(circus, writer, cookie, evaluation_id):
-    return to_front(circus, writer, cookie, list(pending(circus, cookie, MAX_BUILDS, evaluation_id=evaluation_id)))
+def evaluation_to_front(circus, writer, cookie, evaluation_id, boosts=None):
+    builds = list(pending(circus, cookie, MAX_BUILDS, evaluation_id=evaluation_id))
+    return to_front(circus, writer, cookie, builds, boosts)

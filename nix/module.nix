@@ -85,6 +85,11 @@ let
           "--kind"
           kind
         ]
+        # Builds bumped on the dashboard may start workers beyond the cap.
+        ++ lib.optionals (cfg.enable && cfg.bumpKeyFile != null) [
+          "--boost-url"
+          "http://127.0.0.1:${toString cfg.port}/board/boosts"
+        ]
         ++ lib.optionals (kind == "arm") [
           "--overflow-state"
           nativeState

@@ -60,7 +60,7 @@ const view = {
   effectRuns: null,       // {repo, runs, at, loading} publishing runs of the filtered repository
   evalId: null,           // evaluation detail view
   evalFilter: "all",
-  evalBump: false,        // #eval/<id>/queued/bump: point at the bump button (from a PR comment)
+  evalBump: false,        // #eval/<id>/queued/bump: bump the queued builds once (a PR comment's bump link)
   jobsFilter: null,       // jobs across Circus in one state (from the totals)
   jobList: null,          // {state, total, shown, jobs: [{job, evaluation}]}
   detail: null,           // {id, evaluations, effects, at} fetched for evaluations not on the board
@@ -1535,12 +1535,17 @@ function renderDetail() {
   const queued = group.evaluations.filter(evaluation => evaluation.counts.queued).map(evaluation => evaluation.id);
   if (view.canBump && queued.length) {
     const button = bumpButton("evaluations", queued, "Bump queued to front", "filter bump");
-    // Opened from a PR comment's bump link: highlight the button once, the click stays with the user.
+    // Opened from a PR comment's bump link: bump right away, once. Drop /bump
+    // from the address first so a reload or a shared link cannot bump again.
     if (view.evalBump) {
       view.evalBump = false;
+      history.replaceState(null, "", location.hash.replace(/\/bump$/, ""));
       button.dataset.spotlight = "";
-      requestAnimationFrame(() => button.focus({preventScroll: false}));
       button.addEventListener("animationend", () => delete button.dataset.spotlight, {once: true});
+      requestAnimationFrame(() => {
+        button.focus({preventScroll: false});
+        button.click();
+      });
     }
     tabs.append(button);
   } else if (view.evalBump && view.permissionsLoaded) {
