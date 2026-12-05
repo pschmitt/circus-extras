@@ -162,9 +162,13 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
             label = "Evaluation finished"
 
     # GitHub callouts: green when all is well, red for failures, amber when the
-    # evaluation itself broke, blue while there is still work to do.
+    # evaluation itself broke or has not started yet, blue while there is
+    # still work to do.
+    queued = status == "pending"
     if status in {"failed", "timed_out", "cancelled"}:
         kind, icon = "WARNING", "⚠️"
+    elif queued:
+        kind, icon = "WARNING", "⏳"
     elif failed:
         kind, icon = "CAUTION", "❌"
     elif status in ACTIVE or active:
@@ -187,7 +191,8 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
         lines.append(f"> <sub>{cell(evaluation['error_message'])[:300]}</sub>")
     lines.append("")
 
-    if total:
+    # Until the evaluation runs, the tables would only show stale or zero counts.
+    if total and not queued:
         lines += [
             progress_bar(counts["succeeded"], failed, counts["running"], counts["pending"], detail if dashboard else None),
             "",
@@ -196,7 +201,7 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
             f"| **{counts['succeeded']}** | **{failed}** | **{counts['running']}** | **{counts['pending']}** |",
             "",
         ]
-    if jobsets and len(jobsets) > 1:
+    if jobsets and len(jobsets) > 1 and not queued:
         lines += jobset_rows(jobsets, public_url)
 
     if failed_builds:

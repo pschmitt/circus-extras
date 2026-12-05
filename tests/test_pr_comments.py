@@ -103,6 +103,20 @@ class PRCommentTests(unittest.TestCase):
         self.assertNotIn("/bump", done)
 
 
+    def test_queued_evaluation_warns_without_tables(self):
+        queued = {"id": str(UUID(int=1)), "status": "pending", "commit_hash": "a" * 40}
+        other = {"id": str(UUID(int=2)), "status": "completed", "commit_hash": "a" * 40}
+        jobsets = [
+            {"name": "cloud", "evaluation": queued, "builds": []},
+            {"name": "workstations", "evaluation": other, "builds": [{"status": "succeeded"}]},
+        ]
+        body = comment_body(queued, [{"status": "succeeded"}], "https://ci.example.com", jobsets=jobsets)
+        self.assertIn("> [!WARNING]", body)
+        self.assertIn("Evaluation queued", body)
+        self.assertNotIn("| Jobset |", body)
+        self.assertNotIn("Succeeded |", body)
+        self.assertNotIn("🟩", body)
+
 class MergeEvaluationTests(unittest.TestCase):
     def test_comment_covers_every_jobset_of_the_pull_request(self):
         cached = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
