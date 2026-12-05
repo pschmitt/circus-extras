@@ -341,8 +341,7 @@ in
           type = lib.types.ints.positive;
           default = 4;
           description = ''
-            Most native ARM GitHub workers running at once. Pull-request ARM
-            builds may not use QEMU, so this caps their throughput.
+            Most native ARM GitHub workers running at once.
           '';
         };
         githubTokenFile = lib.mkOption {

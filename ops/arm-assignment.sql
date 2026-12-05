@@ -158,9 +158,13 @@ BEGIN
            e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL
            OR r.arm_pull_requests AND approved.number IS NOT NULL
          ),
-         r.qemu_arm AND (e.source_scope = 'branch:' || j.branch OR
+         -- Approved pull requests may overflow to QEMU like branch builds.
+         r.qemu_arm AND (
+           (e.source_scope = 'branch:' || j.branch OR
             e.source_scope IS NULL AND e.trigger_kind = 'manual') AND
-         e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL,
+           e.pr_number IS NULL AND e.pr_head_branch IS NULL AND e.pr_base_branch IS NULL
+           OR r.arm_pull_requests AND approved.number IS NOT NULL
+         ),
          r.native_kvm AND (
            (e.source_scope = 'branch:' || j.branch OR
             e.source_scope IS NULL AND e.trigger_kind = 'manual') AND
