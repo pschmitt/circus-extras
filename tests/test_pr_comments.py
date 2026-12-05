@@ -111,3 +111,18 @@ class MergeEvaluationTests(unittest.TestCase):
         busy = {"id": "busy", "status": "running", "commit_hash": "a" * 40}
         evaluation, _ = merge_evaluations([done, busy], {"done": [], "busy": []})
         self.assertEqual(evaluation["status"], "running")
+
+    def test_comment_lists_each_jobset_with_its_own_counts(self):
+        cached = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
+        cloud = {"id": str(UUID(int=2)), "status": "completed", "commit_hash": "a" * 40}
+        jobsets = [
+            {"name": "workstations", "evaluation": cached, "builds": [{"status": "succeeded"}] * 3},
+            {"name": "cloud", "evaluation": cloud, "builds": [{"status": "succeeded"}, {"status": "pending"}]},
+        ]
+        builds = [build for jobset in jobsets for build in jobset["builds"]]
+        body = comment_body(cloud, builds, "https://ci.example.com", jobsets=jobsets)
+        self.assertIn(f"| ⏳ | [`cloud`](https://ci.example.com/evaluation/{UUID(int=2)}) | 1 | 0 | 0 | 1 |", body)
+        self.assertIn("| ✅ | [`workstations`]", body)
+        self.assertLess(body.index("`cloud`"), body.index("`workstations`"))
+        # A single jobset needs no breakdown.
+        self.assertNotIn("| Jobset |", comment_body(cloud, builds, "https://ci.example.com", jobsets=jobsets[1:]))

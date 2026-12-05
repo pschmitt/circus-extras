@@ -26,6 +26,7 @@ EVALUATION_LABELS = {
     "timed_out": "Evaluation timed out",
     "cancelled": "Evaluation was cancelled",
 }
+EVALUATION_BROKEN = ("failed", "timed_out", "cancelled")
 FAILED_BUILDS = {
     "failed", "dependency_failed", "failed_with_output", "timeout", "cached_failure",
     "log_limit_exceeded", "nar_size_limit_exceeded", "non_deterministic", "oom_killed",
@@ -117,7 +118,30 @@ def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
-def comment_body(evaluation, builds, public_url, dashboard=False):
+def jobset_rows(jobsets, public_url):
+    """One line per jobset: its own builds, linked to its evaluation."""
+    lines = ["| | Jobset | ✅ | ❌ | 🏃 | ⏳ |", "|:-:|---|:-:|:-:|:-:|:-:|"]
+    for jobset in sorted(jobsets, key=lambda row: row["name"]):
+        counts = Counter(build["status"] for build in jobset["builds"])
+        failed = sum(counts[status] for status in FAILED_BUILDS)
+        status = jobset["evaluation"]["status"]
+        if status in EVALUATION_BROKEN:
+            icon = "⚠️"
+        elif failed:
+            icon = "❌"
+        elif status in ACTIVE or counts["running"] or counts["pending"]:
+            icon = "⏳"
+        else:
+            icon = "✅"
+        link = f"{public_url}/evaluation/{UUID(jobset['evaluation']['id'])}"
+        lines.append(
+            f"| {icon} | [`{cell(jobset['name'])}`]({link}) | {counts['succeeded']} | {failed}"
+            f" | {counts['running']} | {counts['pending']} |"
+        )
+    return lines + [""]
+
+
+def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
     counts = Counter(build["status"] for build in builds)
     active = sum(counts[status] for status in ACTIVE)
     failed_builds = [build for build in builds if build["status"] in FAILED_BUILDS]
@@ -170,6 +194,8 @@ def comment_body(evaluation, builds, public_url, dashboard=False):
             f"| **{counts['succeeded']}** | **{failed}** | **{counts['running']}** | **{counts['pending']}** |",
             "",
         ]
+    if jobsets and len(jobsets) > 1:
+        lines += jobset_rows(jobsets, public_url)
 
     if failed_builds:
         lines.append(f"#### ❌ Failed job{'' if failed == 1 else 's'}")
@@ -214,7 +240,7 @@ def github_jobsets(circus):
         if repo is None:
             return {}
         rows = circus.items(f"/projects/{UUID(project['id'])}/jobsets")
-        return {row["id"]: repo for row in rows}
+        return {row["id"]: (repo, row["name"]) for row in rows}
 
     result = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -225,7 +251,6 @@ def github_jobsets(circus):
 
 # Worst first: the order in which one build of a derivation stands for all.
 BUILD_RANK = ("failed", "running", "pending")
-EVALUATION_BROKEN = ("failed", "timed_out", "cancelled")
 
 
 def build_rank(build):
@@ -283,9 +308,10 @@ def planned_comments(circus, public_url, horizon, dashboard=False):
             continue
         if repositories is None:
             repositories = github_jobsets(circus)
-        repo = repositories.get(evaluation["jobset_id"])
-        if repo is None:
+        jobset = repositories.get(evaluation["jobset_id"])
+        if jobset is None:
             continue
+        repo = jobset[0]
         # Newest first: the first commit seen is the pull request's head.
         head = pulls.setdefault((repo, number), {"commit": commit, "evaluations": {}})
         if head["commit"] != commit:
@@ -299,8 +325,17 @@ def planned_comments(circus, public_url, horizon, dashboard=False):
             for evaluation in evaluations
         }
         evaluation, builds = merge_evaluations(evaluations, builds_by_evaluation)
+        jobsets = [
+            {
+                "name": repositories[row["jobset_id"]][1],
+                "evaluation": row,
+                "builds": builds_by_evaluation[row["id"]],
+            }
+            for row in evaluations
+        ]
         active = evaluation["status"] in ACTIVE or any(build["status"] in ACTIVE for build in builds)
-        yield repo, number, head["commit"], comment_body(evaluation, builds, public_url, dashboard), active
+        body = comment_body(evaluation, builds, public_url, dashboard, jobsets)
+        yield repo, number, head["commit"], body, active
 
 
 def sync(circus, github, author, public_url, state_file, horizon, dashboard=False):
