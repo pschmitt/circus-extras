@@ -4,7 +4,10 @@ Stock Circus dispatches by priority, then by feature count, then by age, and
 every new build starts at priority 0. Pull-request evaluations queue the same
 host closures as the branch, so a few PRs opened at once bury the branch
 behind them. Each queued branch build (an evaluation without a pull request)
-is bumped once, which puts it ahead of every unbumped PR build.
+is bumped once, which puts it ahead of every unbumped PR build. A PR build
+that has waited long, or whose evaluation is nearly finished, gets the same
+single bump, so it then competes with branch builds by age instead of waiting
+behind every later branch evaluation.
 
 Stock Circus also fetches only about as many ready rows as there are free
 slots. Ready ARM builds carry two pool features and x86 builds one, so while
@@ -37,6 +40,11 @@ BRANCH_STATE_SECONDS = 7 * 24 * 3600
 BUMP_STEP = 10
 # A lift that has not landed after this long is retried from a fresh read.
 LIFT_RETRY_SECONDS = 120
+# A pull-request build waiting this long joins the branch builds' priority.
+PR_AGE_SECONDS = 30 * 60
+# Sooner for an evaluation that has at most PR_NEARLY_DONE builds left.
+PR_NEARLY_DONE = 3
+PR_NEARLY_DONE_AGE_SECONDS = 10 * 60
 
 
 def bumps_needed(priority, ceiling):
@@ -94,9 +102,18 @@ def build_key(build):
     return build["created_at"], build["id"]
 
 
-def prefer_branches(circus, bump, state, *, cap=200, scan_limit=5000):
-    """Bump each queued branch build once, so it runs before pull-request builds."""
-    now = time()
+def waited(build, now):
+    created = datetime.fromisoformat(build["created_at"].replace("Z", "+00:00"))
+    return now - created.timestamp()
+
+
+def prefer_branches(circus, bump, state, *, cap=200, scan_limit=5000, now=None):
+    """Bump each queued branch build once, so it runs before pull-request builds.
+
+    Pull-request builds that have waited long, sooner when their evaluation is
+    nearly done, get the same single bump: equal priority, then age decides.
+    """
+    now = time() if now is None else now
     with state:
         state.execute("DELETE FROM branch_bumps WHERE bumped_at < ?", (now - BRANCH_STATE_SECONDS,))
         state.execute("DELETE FROM evaluations WHERE seen_at < ?", (now - BRANCH_STATE_SECONDS,))
@@ -112,8 +129,17 @@ def prefer_branches(circus, bump, state, *, cap=200, scan_limit=5000):
             state.execute("INSERT OR REPLACE INTO evaluations VALUES (?, ?, ?)", (evaluation_id, int(branch), now))
         return branch
 
+    pending = list(circus.builds("pending", limit=scan_limit))
+    left = Counter(b.get("evaluation_id") for b in pending if not b["is_aggregate"])
+
+    def overdue(build):
+        age = waited(build, now)
+        return age >= PR_AGE_SECONDS or (
+            left[build["evaluation_id"]] <= PR_NEARLY_DONE and age >= PR_NEARLY_DONE_AGE_SECONDS
+        )
+
     changed = 0
-    for build in circus.builds("pending", limit=scan_limit):
+    for build in pending:
         if changed >= cap:
             break
         # Aggregates never reach a worker; anything already bumped (by hand,
@@ -123,7 +149,7 @@ def prefer_branches(circus, bump, state, *, cap=200, scan_limit=5000):
         build_id = str(UUID(build["id"]))
         if state.execute("SELECT 1 FROM branch_bumps WHERE build_id = ?", (build_id,)).fetchone():
             continue
-        if not from_branch(build["evaluation_id"]):
+        if not overdue(build) and not from_branch(build["evaluation_id"]):
             continue
         # The API increments priority. Record before sending so an interrupted
         # response or a restart cannot cause a second increment.

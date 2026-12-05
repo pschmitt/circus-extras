@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import sqlite3
 from unittest import TestCase
 from unittest.mock import patch
@@ -5,6 +6,10 @@ from urllib.error import URLError
 from uuid import UUID
 
 from circus_extras.priority_nudger import nudge, prefer_branches, prepare_state
+
+
+# The fixtures' created_at, as a timestamp.
+FRESH = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
 
 
 def worker(name, system, jobs, features=(), mandatory=(), max_jobs=2):
@@ -177,10 +182,10 @@ class PriorityNudgerTests(TestCase):
         manual = dict(build(3, priority=10), evaluation_id="main")
         aggregate = dict(build(4), evaluation_id="main", is_aggregate=True)
         self.api.rows = [branch, pr, manual, aggregate]
-        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state), 1)
+        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state, now=FRESH), 1)
         self.assertEqual(self.bumped, [branch["id"]])
         # The bump has not reached the row yet: never bump the same build twice.
-        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state), 0)
+        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state, now=FRESH), 0)
         # Each evaluation is looked up once, then remembered.
         self.assertEqual(self.api.evaluation_reads, 2)
 
@@ -196,3 +201,16 @@ class PriorityNudgerTests(TestCase):
 
         self.assertEqual(prefer_branches(self.api, gone_then_ok, self.state), 1)
         self.assertEqual(self.bumped, [self.api.rows[1]["id"]])
+
+    def test_pull_request_builds_that_waited_join_the_branch_priority(self):
+        busy = [dict(build(n), evaluation_id="a/pr") for n in range(1, 5)]
+        nearly_done = dict(build(5), evaluation_id="b/pr")
+        self.api.rows = busy + [nearly_done]
+        # Fresh: no PR build is bumped.
+        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state, now=FRESH), 0)
+        # Past the short threshold only the nearly finished evaluation moves.
+        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state, now=FRESH + 11 * 60), 1)
+        self.assertEqual(self.bumped, [nearly_done["id"]])
+        # Past the long threshold the rest follow, each exactly once.
+        self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state, now=FRESH + 31 * 60), 4)
+        self.assertEqual(sorted(self.bumped), sorted(b["id"] for b in self.api.rows))
