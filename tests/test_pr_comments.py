@@ -5,15 +5,19 @@ from circus_extras.pr_comments import GitHub, MARKER, comment_body, merge_evalua
 
 
 class FakeGitHub(GitHub):
-    def __init__(self, *heads):
+    def __init__(self, *heads, state="open", comments=None):
         self.heads = iter(heads)
         self.writes = []
+        self.state = state
+        self.comments = comments
 
     def request(self, repo, path, method="GET", body=None, **query):
         if method != "GET":
             self.writes.append((path, method, body))
         elif path == "pulls/2":
-            return {"state": "open", "head": {"sha": next(self.heads)}}
+            return {"state": self.state, "head": {"sha": next(self.heads)}}
+        elif self.comments is not None:
+            return self.comments
         else:
             return [
                 {"id": 5, "body": MARKER, "user": {"login": "human"}},
@@ -30,6 +34,16 @@ class PRCommentTests(unittest.TestCase):
             github.writes,
             [("issues/comments/7", "PATCH", {"body": "updated"})],
         )
+
+    def test_a_merged_pull_request_still_gets_its_final_numbers(self):
+        github = FakeGitHub("tip", "tip", state="closed")
+        github.update_comment("owner/repo", 2, "tip", "app[bot]", "updated")
+        self.assertEqual(github.writes, [("issues/comments/7", "PATCH", {"body": "updated"})])
+
+    def test_a_closed_pull_request_gets_no_new_comment(self):
+        github = FakeGitHub("tip", "tip", state="closed", comments=[])
+        github.update_comment("owner/repo", 2, "tip", "app[bot]", "new")
+        self.assertEqual(github.writes, [])
 
     def test_comment_does_not_write_after_head_changes(self):
         github = FakeGitHub("tip", "new-tip")

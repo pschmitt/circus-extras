@@ -35,8 +35,10 @@ FAILED_BUILDS = {
 
 class GitHub(GitHubClient):
     def update_comment(self, repo, number, commit, author, body):
+        # A merged or closed pull request keeps getting its final numbers: builds
+        # often finish after a merge. Only a new comment needs an open one.
         pull = self.request(repo, f"pulls/{number}")
-        if pull["state"] != "open" or pull["head"]["sha"] != commit:
+        if pull["head"]["sha"] != commit:
             return
         page = 1
         previous = None
@@ -54,7 +56,7 @@ class GitHub(GitHubClient):
             return
         # A synchronize event may arrive while the existing comment is read.
         pull = self.request(repo, f"pulls/{number}")
-        if pull["state"] != "open" or pull["head"]["sha"] != commit:
+        if pull["head"]["sha"] != commit or (previous is None and pull["state"] != "open"):
             return
         if previous is None:
             self.request(repo, f"issues/{number}/comments", "POST", {"body": body})
