@@ -73,6 +73,7 @@ const view = {
   tipTarget: null,
   tipHover: false,
   canBump: false,         // the signed-in Circus user may bump builds to the front
+  permissionsLoaded: false,  // canBump is known (the answer of /board/me arrived, or failed)
   bumps: new Map(),       // "kind:ids" -> {busy, text} of a bump in flight or just done
 };
 
@@ -1542,6 +1543,11 @@ function renderDetail() {
       button.addEventListener("animationend", () => delete button.dataset.spotlight, {once: true});
     }
     tabs.append(button);
+  } else if (view.evalBump && view.permissionsLoaded) {
+    // The bump link found no button to point at: say why instead of showing nothing.
+    view.evalBump = false;
+    if (!queued.length) toast("Nothing is queued in this evaluation anymore", "info");
+    else toast("Your Circus account may not bump builds", "failed");
   }
 
   const multiple = group.evaluations.length > 1;
@@ -2889,8 +2895,11 @@ function bumpButton(kind, ids, label, className) {
         bumped += (await response.json()).bumped;
       }
       show(bumped ? `Bumped ${bumped} to the front` : "Already at the front", "done");
+      toast(bumped ? `Bumped ${bumped} queued build${bumped === 1 ? "" : "s"} to the front of the queue`
+        : "These builds are already at the front of the queue", "done");
     } catch (error) {
       show(`Bump failed: ${error.message}`, "failed");
+      toast(`Bump failed: ${error.message}`, "failed");
     }
     setTimeout(() => {
       view.bumps.delete(key);
@@ -2908,10 +2917,32 @@ function bumpButton(kind, ids, label, className) {
 async function loadPermissions() {
   try {
     const response = await fetch("/board/me", {cache: "no-store"});
-    if (!response.ok) return;
-    view.canBump = Boolean((await response.json()).can_bump);
-    render();
+    if (response.ok) view.canBump = Boolean((await response.json()).can_bump);
   } catch { /* bumping stays hidden */ }
+  view.permissionsLoaded = true;
+  render();
+}
+
+// A short notice at the bottom of the screen, announced to screen readers.
+// tone: "done", "failed" or "info". Click to dismiss; it leaves on its own after a few seconds.
+function toast(message, tone = "info") {
+  let stack = $("#toasts");
+  if (!stack) {
+    stack = el("div", "toasts");
+    stack.id = "toasts";
+    stack.setAttribute("role", "status");
+    stack.setAttribute("aria-live", "polite");
+    document.body.append(stack);
+  }
+  const node = el("div", "toast", message);
+  node.dataset.tone = tone;
+  const leave = () => {
+    node.dataset.leaving = "";
+    setTimeout(() => node.remove(), 200);
+  };
+  node.addEventListener("click", leave);
+  stack.append(node);
+  setTimeout(leave, 5000);
 }
 
 /* ---------- commit and pull request cards ---------- */
