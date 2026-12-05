@@ -223,9 +223,55 @@ def github_jobsets(circus):
     return result
 
 
+# Worst first: the order in which one build of a derivation stands for all.
+BUILD_RANK = ("failed", "running", "pending")
+EVALUATION_BROKEN = ("failed", "timed_out", "cancelled")
+
+
+def build_rank(build):
+    status = build["status"]
+    if status in FAILED_BUILDS:
+        return 0
+    return 1 + BUILD_RANK.index(status) if status in BUILD_RANK else len(BUILD_RANK) + 1
+
+
+def merge_evaluations(evaluations, builds_by_evaluation):
+    """One view of every jobset's evaluation of the same pull-request commit.
+
+    A pull request is evaluated once per jobset; the comment covers all of
+    them. Jobsets share derivations, so each derivation counts once, with its
+    worst status. The headline evaluation is the one that needs attention.
+    """
+    by_drv = {}
+    for evaluation in evaluations:
+        for build in builds_by_evaluation[evaluation["id"]]:
+            key = build.get("drv_path") or build.get("id") or id(build)
+            if key not in by_drv or build_rank(build) < build_rank(by_drv[key]):
+                by_drv[key] = build
+    builds = list(by_drv.values())
+
+    def attention(evaluation):
+        own = builds_by_evaluation[evaluation["id"]]
+        status = evaluation["status"]
+        if status in EVALUATION_BROKEN:
+            return 0
+        if any(build["status"] in FAILED_BUILDS for build in own):
+            return 1
+        if status in ACTIVE or any(build["status"] in ACTIVE for build in own):
+            return 2
+        return 3
+
+    headline = min(evaluations, key=attention)
+    status = headline["status"]
+    if status not in EVALUATION_BROKEN:
+        statuses = {evaluation["status"] for evaluation in evaluations}
+        status = next((value for value in ("running", "pending") if value in statuses), status)
+    return dict(headline, status=status), builds
+
+
 def planned_comments(circus, public_url, horizon, dashboard=False):
     repositories = None
-    seen = set()
+    pulls = {}
     cutoff = datetime.now(timezone.utc) - horizon
     for evaluation in circus.items("/evaluations"):
         date = datetime.fromisoformat(evaluation["evaluation_time"].replace("Z", "+00:00"))
@@ -238,13 +284,23 @@ def planned_comments(circus, public_url, horizon, dashboard=False):
         if repositories is None:
             repositories = github_jobsets(circus)
         repo = repositories.get(evaluation["jobset_id"])
-        key = repo, number
-        if repo is None or key in seen:
+        if repo is None:
             continue
-        seen.add(key)
-        builds = list(circus.items("/builds", evaluation_id=evaluation["id"]))
+        # Newest first: the first commit seen is the pull request's head.
+        head = pulls.setdefault((repo, number), {"commit": commit, "evaluations": {}})
+        if head["commit"] != commit:
+            continue
+        # Each jobset's newest evaluation of the head commit.
+        head["evaluations"].setdefault(evaluation["jobset_id"], evaluation)
+    for (repo, number), head in pulls.items():
+        evaluations = list(head["evaluations"].values())
+        builds_by_evaluation = {
+            evaluation["id"]: list(circus.items("/builds", evaluation_id=evaluation["id"]))
+            for evaluation in evaluations
+        }
+        evaluation, builds = merge_evaluations(evaluations, builds_by_evaluation)
         active = evaluation["status"] in ACTIVE or any(build["status"] in ACTIVE for build in builds)
-        yield repo, number, commit, comment_body(evaluation, builds, public_url, dashboard), active
+        yield repo, number, head["commit"], comment_body(evaluation, builds, public_url, dashboard), active
 
 
 def sync(circus, github, author, public_url, state_file, horizon, dashboard=False):

@@ -1,7 +1,7 @@
 import unittest
 from uuid import UUID
 
-from circus_extras.pr_comments import GitHub, MARKER, comment_body
+from circus_extras.pr_comments import GitHub, MARKER, comment_body, merge_evaluations
 
 
 class FakeGitHub(GitHub):
@@ -87,3 +87,27 @@ class PRCommentTests(unittest.TestCase):
         self.assertIn(f"⏫ [Bump 2 queued to front]({base}/bump)", body)
         done = comment_body(evaluation, builds[:2], "https://build.example.com", dashboard=True)
         self.assertNotIn("/bump", done)
+
+
+class MergeEvaluationTests(unittest.TestCase):
+    def test_comment_covers_every_jobset_of_the_pull_request(self):
+        cached = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
+        cloud = {"id": str(UUID(int=2)), "status": "completed", "commit_hash": "a" * 40}
+        builds = {
+            cached["id"]: [{"status": "succeeded", "drv_path": f"d{n}"} for n in range(3)],
+            # d0 is shared and still queued in the cloud jobset.
+            cloud["id"]: [{"status": "pending", "drv_path": "d0"}, {"status": "succeeded", "drv_path": "c1"}],
+        }
+        evaluation, merged = merge_evaluations([cached, cloud], builds)
+        self.assertEqual(evaluation["id"], cloud["id"])
+        self.assertEqual(len(merged), 4)
+        body = comment_body(evaluation, merged, "https://ci.example.com")
+        self.assertIn("Builds are still running", body)
+        self.assertIn("3/4 jobs complete", body)
+        self.assertNotIn("All builds passed", body)
+
+    def test_a_running_jobset_keeps_the_comment_active(self):
+        done = {"id": "done", "status": "completed", "commit_hash": "a" * 40}
+        busy = {"id": "busy", "status": "running", "commit_hash": "a" * 40}
+        evaluation, _ = merge_evaluations([done, busy], {"done": [], "busy": []})
+        self.assertEqual(evaluation["status"], "running")
