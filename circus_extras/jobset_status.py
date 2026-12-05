@@ -8,7 +8,9 @@ GitHub and release gates waiting for them hang. This sync computes them the way 
 does and posts them with the App token, on a timer, whenever one changes.
 
 With --checks it also keeps one GitHub check run per jobset and commit ("circus / main"),
-pull requests included, with the build counts and the failed and running jobs. Check runs
+pull requests included, with the build counts, the failed jobs with the end of their
+logs, the running jobs with their start time, and the queued jobs with what each one waits
+for. Check runs
 show in the Checks tab of commits and pull requests; they need the App's Checks
 permission, and are skipped (with one message per run) while it is missing.
 """
@@ -31,8 +33,12 @@ from .github_webhook import repository_slug
 ACTIVE_BUILDS = {"pending", "running"}
 FINAL = {"success", "failure"}
 DESCRIPTION = "Circus jobset evaluation and builds"
-SHOWN_JOBS = 30          # failed and running jobs listed in a check run
+SHOWN_JOBS = 30          # jobs listed per section of a check run
 OUTPUT_LIMIT = 60000     # GitHub's limit is 65535 characters per output field
+SHOWN_LOGS = 3           # failed jobs whose log tail a check run shows
+LOG_TAIL_LINES = 25
+LOG_TAIL_BYTES = 64 * 1024
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
 def jobset_state(evaluation, builds):
@@ -55,8 +61,64 @@ def jobset_state(evaluation, builds):
     return "failure"
 
 
-def check_run(evaluation, builds, jobset, dashboard_url=None):
-    """The check run body (without head_sha) for an evaluation and its builds."""
+def log_tail(body):
+    """The last LOG_TAIL_LINES lines of a build log, without terminal colours."""
+    text = ANSI.sub("", body[-LOG_TAIL_BYTES:].decode("utf-8", "replace"))
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    return "\n".join(lines[-LOG_TAIL_LINES:])
+
+
+def started(build):
+    value = build.get("started_at")
+    if not value:
+        return "—"
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).strftime("%H:%M UTC")
+
+
+def waiting_for(circus, build, running_drvs):
+    """Why a queued build has not started yet."""
+    if build.get("is_aggregate"):
+        return "its constituents"
+    if build["drv_path"] in running_drvs:
+        return "the same derivation, building for another evaluation"
+    deps = circus.get(f"/builds/{build['id']}/dependencies")
+    left = sum(dep["status"] != "succeeded" for dep in deps)
+    if left:
+        return f"{left} dependenc{'y' if left == 1 else 'ies'}"
+    return f"a free worker (ready, priority {build.get('priority', 0)})"
+
+
+def job_details(circus, builds, tails):
+    """Notes for queued jobs, and log tails for failed ones (cached in tails)."""
+    queued = sorted((b for b in builds if b["status"] == "pending"), key=lambda b: b.get("job_name") or "")
+    notes = {}
+    if queued:
+        running_drvs = {build["drv_path"] for build in circus.builds("running", limit=10_000)}
+        for build in queued[:SHOWN_JOBS]:
+            notes[build["id"]] = waiting_for(circus, build, running_drvs)
+    failed = sorted((b for b in builds if b["status"] not in ACTIVE_BUILDS | {"succeeded"}),
+                    key=lambda b: b.get("job_name") or "")
+    logs = {}
+    for build in failed[:SHOWN_LOGS]:
+        if build["id"] not in tails:
+            try:
+                with circus.open(f"/builds/{build['id']}/log") as response:
+                    tails[build["id"]] = log_tail(response.read())
+            except HTTPError as error:
+                error.close()
+                if error.code != 404:
+                    raise
+                tails[build["id"]] = ""
+        if tails[build["id"]]:
+            logs[build["id"]] = tails[build["id"]]
+    return notes, logs
+
+
+def check_run(evaluation, builds, jobset, dashboard_url=None, notes=None, logs=None):
+    """The check run body (without head_sha) for an evaluation and its builds.
+
+    notes: what each queued build waits for; logs: the end of failed builds' logs.
+    """
     status = evaluation["status"]
     counts = {"succeeded": 0, "failed": 0, "running": 0, "pending": 0}
     for build in builds:
@@ -87,7 +149,8 @@ def check_run(evaluation, builds, jobset, dashboard_url=None):
         body.update(status="completed", conclusion="success" if ok else "failure")
         title = (f"All {total} builds succeeded" if ok else
                  f"{counts['failed']} of {total} builds failed" if total else "The evaluation produced no builds")
-    summary = [f"**{title}**", ""]
+    # GitHub shows the title as the heading already.
+    summary = []
     if total:
         summary.append(f"✅ {counts['succeeded']} succeeded · ❌ {counts['failed']} failed · "
                        f"🔄 {counts['running']} running · ⏳ {counts['pending']} queued")
@@ -95,21 +158,36 @@ def check_run(evaluation, builds, jobset, dashboard_url=None):
         summary += ["", "```", evaluation["error_message"][:4000], "```"]
     if dashboard_url:
         summary += ["", f"[Open the evaluation on the dashboard]({dashboard_url}/#eval/{evaluation['id']})"]
+    notes, logs = notes or {}, logs or {}
+
+    def link(build):
+        name = (build.get("job_name") or "job").replace("|", "\\|")
+        if dashboard_url and build.get("id"):
+            name = f"[{name}]({dashboard_url}/#build/{build['id']})"
+        return name
+
     text = []
-    for heading, wanted in (("Failed jobs", lambda b: b["status"] not in counts or b["status"] == "failed"),
-                            ("Running jobs", lambda b: b["status"] == "running")):
+    sections = (
+        ("Failed jobs", lambda b: b["status"] not in counts or b["status"] == "failed",
+         "Status", lambda b: b["status"].replace("_", " ")),
+        ("Running jobs", lambda b: b["status"] == "running", "Started", started),
+        ("Queued jobs", lambda b: b["status"] == "pending", "Waiting for", lambda b: notes.get(b["id"], "—")),
+    )
+    for heading, wanted, column, value in sections:
         rows = sorted((b for b in builds if wanted(b)), key=lambda b: b.get("job_name") or "")
         if not rows:
             continue
-        text += [f"### {heading}", "", "| Job | System | Status |", "| --- | --- | --- |"]
+        text += [f"### {heading}", "", f"| Job | System | {column} |", "| --- | --- | --- |"]
         for build in rows[:SHOWN_JOBS]:
-            name = (build.get("job_name") or "job").replace("|", "\\|")
-            if dashboard_url and build.get("id"):
-                name = f"[{name}]({dashboard_url}/#build/{build['id']})"
-            text.append(f"| {name} | `{build.get('system') or '?'}` | {build['status'].replace('_', ' ')} |")
+            text.append(f"| {link(build)} | `{build.get('system') or '?'}` | {str(value(build)).replace('|', '\\|')} |")
         if len(rows) > SHOWN_JOBS:
             text.append(f"| … and {len(rows) - SHOWN_JOBS} more | | |")
         text.append("")
+        if heading == "Failed jobs":
+            for build in rows:
+                if build["id"] in logs:
+                    text += [f"<details><summary>Log of {link(build)} (last {LOG_TAIL_LINES} lines)</summary>",
+                             "", "```", logs[build["id"]].replace("```", "ˋˋˋ"), "```", "", "</details>", ""]
     body["output"] = {"title": title[:250], "summary": "\n".join(summary)[:OUTPUT_LIMIT]}
     if text:
         body["output"]["text"] = "\n".join(text)[:OUTPUT_LIMIT]
@@ -193,6 +271,13 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
         old = {}
     current = {}
     failed = False
+    # A finished build's log does not change: its tail is fetched once.
+    tails_file = state_file.with_name(state_file.stem + "-log-tails.json")
+    try:
+        tails = json.loads(tails_file.read_text())
+    except (FileNotFoundError, ValueError):
+        tails = {}
+    shown = set()
     check_cutoff = datetime.now(timezone.utc) - check_horizon
     for key, repo, jobset, evaluation in recent_evaluations(circus, horizon):
         commit = evaluation["commit_hash"]
@@ -214,7 +299,13 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
         builds = list(circus.items("/builds", evaluation_id=evaluation["id"]))
         record = dict(known)
         if wants_check:
-            body = check_run(evaluation, builds, jobset, dashboard_url)
+            try:
+                notes, logs = job_details(circus, builds, tails)
+            except (OSError, URLError, ValueError, KeyError) as error:
+                print(f"Could not read job details for {key}: {type(error).__name__}", file=sys.stderr)
+                notes, logs = {}, {}
+            shown.update(build["id"] for build in builds)
+            body = check_run(evaluation, builds, jobset, dashboard_url, notes, logs)
             if known.get("digest") != digest(body) or known.get("evaluation") != evaluation["id"]:
                 if known.get("evaluation") not in {None, evaluation["id"]}:
                     record.pop("check", None)   # a re-evaluation gets a check run of its own
@@ -248,6 +339,9 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
     temp = state_file.with_suffix(".tmp")
     temp.write_text(json.dumps(current))
     temp.replace(state_file)
+    temp = tails_file.with_suffix(".tmp")
+    temp.write_text(json.dumps({key: value for key, value in tails.items() if key in shown}))
+    temp.replace(tails_file)
     return int(failed)
 
 

@@ -149,6 +149,9 @@ def reconcile(args, circus, builders, github):
     ready = ready_queue(circus, pool.system, pool.supported, args.scan_limit, target, pool.mandatory)[0]["count"]
     boosted = boosted_ready(circus, pool, args.boost_url, {build["drv_path"] for build in running_builds})
     waiting, desired = calculate(ready, workers, active, now, args.max_workers, pool.slots, boosted)
+    unboosted = calculate(ready, workers, active, now, args.max_workers, pool.slots)[1]
+    if desired > unboosted:
+        print(f"Starting {desired - unboosted} {args.kind} worker(s) beyond the cap for {boosted} bumped build(s)")
     if state_file is not None:
         write_json(state_file, {"inflight": waiting, "updated_at": now})
     write_json(reservation_file, pending)

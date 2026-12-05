@@ -8,7 +8,7 @@ from uuid import UUID
 from io import BytesIO
 from urllib.error import HTTPError
 
-from circus_extras.jobset_status import check_run, jobset_state, sync
+from circus_extras.jobset_status import log_tail, check_run, jobset_state, sync
 
 PROJECT = str(UUID(int=1))
 JOBSET = str(UUID(int=2))
@@ -71,6 +71,25 @@ class CheckRunTests(unittest.TestCase):
         self.assertEqual((running["status"], running["output"]["title"]), ("in_progress", "Evaluating · 3/9 attributes"))
         superseded = check_run({"id": "e", "status": "cancelled", "superseded_by": "f"}, [], "main")
         self.assertEqual(superseded["conclusion"], "skipped")
+
+    def test_check_run_explains_queued_running_and_failed_jobs(self):
+        builds = [
+            {"id": "f", "job_name": "hosts.a", "system": "x86_64-linux", "status": "failed"},
+            {"id": "r", "job_name": "hosts.b", "system": "x86_64-linux", "status": "running",
+             "started_at": "2026-12-05T17:53:16Z"},
+            {"id": "q", "job_name": "hosts.c", "system": "aarch64-linux", "status": "pending"},
+        ]
+        body = check_run({"id": "e", "status": "completed"}, builds, "cloud",
+                         notes={"q": "2 dependencies"}, logs={"f": "error: boom"})
+        text = body["output"]["text"]
+        self.assertIn("| hosts.b | `x86_64-linux` | 17:53 UTC |", text)
+        self.assertIn("| hosts.c | `aarch64-linux` | 2 dependencies |", text)
+        self.assertIn("```\nerror: boom\n```", text)
+
+    def test_log_tail_keeps_the_last_lines_without_colours(self):
+        body = "".join(f"\x1b[31mline {n}\x1b[0m\n" for n in range(40)).encode()
+        tail = log_tail(body).splitlines()
+        self.assertEqual((len(tail), tail[0], tail[-1]), (25, "line 15", "line 39"))
 
     def test_checks_are_created_once_then_updated_pull_requests_included(self):
         main, pull = evaluation(1, status="running"), evaluation(2, pr_number=7, commit="b" * 40)
