@@ -16,6 +16,7 @@ permission, and are skipped (with one message per run) while it is missing.
 """
 
 from argparse import ArgumentParser
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -75,12 +76,34 @@ def started(build):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).strftime("%H:%M UTC")
 
 
-def waiting_for(circus, build, running_drvs):
+def shared_note(circus, build, running, queued, origins, dashboard_url):
+    """The build of the same derivation that runs, and who else waits for it."""
+    other = running[build["drv_path"]]
+    evaluation_id = other.get("evaluation_id")
+    if evaluation_id not in origins:
+        try:
+            row = circus.get(f"/evaluations/{evaluation_id}")
+            origins[evaluation_id] = f"PR #{row['pr_number']}" if row.get("pr_number") else "a branch push"
+        except (HTTPError, KeyError):
+            origins[evaluation_id] = "another evaluation"
+    where = origins[evaluation_id]
+    if dashboard_url and other.get("id"):
+        where = f"[{where}]({dashboard_url}/#build/{other['id']})"
+    note = f"the same derivation, building for {where} since {started(other)}"
+    # Other evaluations' queued builds of this derivation get the same result.
+    others = queued[build["drv_path"]] - 1
+    if others > 0:
+        note += f" · {others} more evaluation{'' if others == 1 else 's'} wait{'s' if others == 1 else ''} for it too"
+    return note
+
+
+def waiting_for(circus, build, running, queued=None, origins=None, dashboard_url=None):
     """Why a queued build has not started yet."""
     if build.get("is_aggregate"):
         return "its constituents"
-    if build["drv_path"] in running_drvs:
-        return "the same derivation, building for another evaluation"
+    if build["drv_path"] in running:
+        return shared_note(circus, build, running, queued or Counter(), {} if origins is None else origins,
+                           dashboard_url)
     deps = circus.get(f"/builds/{build['id']}/dependencies")
     left = sum(dep["status"] != "succeeded" for dep in deps)
     if left:
@@ -88,14 +111,20 @@ def waiting_for(circus, build, running_drvs):
     return f"a free worker (ready, priority {build.get('priority', 0)})"
 
 
-def job_details(circus, builds, tails):
-    """Notes for queued jobs, and log tails for failed ones (cached in tails)."""
+def job_details(circus, builds, tails, queue=None, dashboard_url=None):
+    """Notes for queued jobs, and log tails for failed ones (cached in tails).
+
+    queue: (running builds by derivation, queued builds per derivation, evaluation
+    origins), read once per sync and shared by every evaluation.
+    """
     queued = sorted((b for b in builds if b["status"] == "pending"), key=lambda b: b.get("job_name") or "")
     notes = {}
     if queued:
-        running_drvs = {build["drv_path"] for build in circus.builds("running", limit=10_000)}
+        if queue is None:
+            queue = read_queue(circus)
+        running, waiting, origins = queue
         for build in queued[:SHOWN_JOBS]:
-            notes[build["id"]] = waiting_for(circus, build, running_drvs)
+            notes[build["id"]] = waiting_for(circus, build, running, waiting, origins, dashboard_url)
     failed = sorted((b for b in builds if b["status"] not in ACTIVE_BUILDS | {"succeeded"}),
                     key=lambda b: b.get("job_name") or "")
     logs = {}
@@ -112,6 +141,12 @@ def job_details(circus, builds, tails):
         if tails[build["id"]]:
             logs[build["id"]] = tails[build["id"]]
     return notes, logs
+
+
+def read_queue(circus):
+    running = {build["drv_path"]: build for build in circus.builds("running", limit=10_000)}
+    waiting = Counter(build["drv_path"] for build in circus.builds("pending", limit=10_000))
+    return running, waiting, {}
 
 
 def check_run(evaluation, builds, jobset, dashboard_url=None, notes=None, logs=None):
@@ -278,6 +313,7 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
     except (FileNotFoundError, ValueError):
         tails = {}
     shown = set()
+    queue = None
     check_cutoff = datetime.now(timezone.utc) - check_horizon
     for key, repo, jobset, evaluation in recent_evaluations(circus, horizon):
         commit = evaluation["commit_hash"]
@@ -300,7 +336,9 @@ def sync(circus, github, state_file, horizon, dashboard_url=None, checks=False, 
         record = dict(known)
         if wants_check:
             try:
-                notes, logs = job_details(circus, builds, tails)
+                if queue is None and any(build["status"] == "pending" for build in builds):
+                    queue = read_queue(circus)
+                notes, logs = job_details(circus, builds, tails, queue, dashboard_url)
             except (OSError, URLError, ValueError, KeyError) as error:
                 print(f"Could not read job details for {key}: {type(error).__name__}", file=sys.stderr)
                 notes, logs = {}, {}

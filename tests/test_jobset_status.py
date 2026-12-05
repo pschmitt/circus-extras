@@ -8,7 +8,7 @@ from uuid import UUID
 from io import BytesIO
 from urllib.error import HTTPError
 
-from circus_extras.jobset_status import log_tail, check_run, jobset_state, sync
+from circus_extras.jobset_status import log_tail, waiting_for, check_run, jobset_state, sync
 
 PROJECT = str(UUID(int=1))
 JOBSET = str(UUID(int=2))
@@ -85,6 +85,17 @@ class CheckRunTests(unittest.TestCase):
         self.assertIn("| hosts.b | `x86_64-linux` | 17:53 UTC |", text)
         self.assertIn("| hosts.c | `aarch64-linux` | 2 dependencies |", text)
         self.assertIn("```\nerror: boom\n```", text)
+
+    def test_a_shared_derivation_names_its_running_build_and_the_other_waiters(self):
+        class Evaluations:
+            def get(self, path):
+                return {"pr_number": 1221}
+        running = {"/nix/store/x.drv": {"id": "r", "evaluation_id": "e2", "started_at": "2026-12-05T17:53:16Z"}}
+        from collections import Counter
+        note = waiting_for(Evaluations(), {"id": "q", "drv_path": "/nix/store/x.drv"}, running,
+                           Counter({"/nix/store/x.drv": 8}), {}, "https://build.example.com")
+        self.assertEqual(note, "the same derivation, building for [PR #1221](https://build.example.com/#build/r)"
+                               " since 17:53 UTC · 7 more evaluations wait for it too")
 
     def test_log_tail_keeps_the_last_lines_without_colours(self):
         body = "".join(f"\x1b[31mline {n}\x1b[0m\n" for n in range(40)).encode()
