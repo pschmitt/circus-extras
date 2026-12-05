@@ -60,6 +60,7 @@ const view = {
   effectRuns: null,       // {repo, runs, at, loading} publishing runs of the filtered repository
   evalId: null,           // evaluation detail view
   evalFilter: "all",
+  evalBump: false,        // #eval/<id>/queued/bump: point at the bump button (from a PR comment)
   jobsFilter: null,       // jobs across Circus in one state (from the totals)
   jobList: null,          // {state, total, shown, jobs: [{job, evaluation}]}
   detail: null,           // {id, evaluations, effects, at} fetched for evaluations not on the board
@@ -464,12 +465,13 @@ function ticker(node, since, suffix = "", prefix = "") {
 /* ---------- routing ---------- */
 
 function readHash() {
-  const [page, id, extra] = location.hash.slice(1).split("/");
+  const [page, id, extra, action] = location.hash.slice(1).split("/");
   view.repo = null;
   view.jobset = null;
   view.effectsRepo = page === "effects" && id && extra ? decodeURIComponent(`${id}/${extra}`) : null;
   view.evalId = null;
   view.evalFilter = "all";
+  view.evalBump = false;
   view.jobsFilter = null;
   view.workerId = page === "workers" && ID.test(id || "") ? id : null;
   if (page === "jobs") view.jobsFilter = FILTERS.some(([key]) => key === id) ? id : "all";
@@ -480,6 +482,7 @@ function readHash() {
   if (page === "eval" && ID.test(id || "")) {
     view.evalId = id;
     view.evalFilter = FILTERS.some(([key]) => key === extra) ? extra : "all";
+    view.evalBump = action === "bump";
   }
   if (page === "build" && ID.test(id || "")) {
     view.selected = id;
@@ -1529,7 +1532,17 @@ function renderDetail() {
     tabs.append(tab);
   }
   const queued = group.evaluations.filter(evaluation => evaluation.counts.queued).map(evaluation => evaluation.id);
-  if (view.canBump && queued.length) tabs.append(bumpButton("evaluations", queued, "Bump queued to front", "filter bump"));
+  if (view.canBump && queued.length) {
+    const button = bumpButton("evaluations", queued, "Bump queued to front", "filter bump");
+    // Opened from a PR comment's bump link: highlight the button once, the click stays with the user.
+    if (view.evalBump) {
+      view.evalBump = false;
+      button.dataset.spotlight = "";
+      requestAnimationFrame(() => button.focus({preventScroll: false}));
+      button.addEventListener("animationend", () => delete button.dataset.spotlight, {once: true});
+    }
+    tabs.append(button);
+  }
 
   const multiple = group.evaluations.length > 1;
   const list = el("div", "job-list");

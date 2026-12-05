@@ -87,18 +87,30 @@ def human(value):
     return f"{minutes // 60}h {minutes % 60:02d}m"
 
 
-def progress_bar(succeeded, failed, running, queued):
-    """Coloured squares, at least one per non-empty state, BAR_CELLS wide."""
+def progress_bar(succeeded, failed, running, queued, link=None):
+    """Coloured squares, at least one per non-empty state, BAR_CELLS wide.
+
+    With link (the dashboard's evaluation URL) each square opens the evaluation
+    filtered to its state, with the count as the link title.
+    """
     total = succeeded + failed + running + queued
     if not total:
         return ""
-    parts = [["🟩", succeeded], ["🟥", failed], ["🟦", running], ["⬜", queued]]
-    cells = [max(1, round(BAR_CELLS * count / total)) if count else 0 for _, count in parts]
+    parts = [
+        ["🟩", succeeded, "ok", "succeeded"], ["🟥", failed, "fail", "failed"],
+        ["🟦", running, "run", "running"], ["⬜", queued, "queued", "queued"],
+    ]
+    cells = [max(1, round(BAR_CELLS * part[1] / total)) if part[1] else 0 for part in parts]
     while sum(cells) > BAR_CELLS:
         cells[cells.index(max(cells))] -= 1
     while sum(cells) < BAR_CELLS:
         cells[cells.index(max(cells))] += 1
-    return "".join(square * cell for (square, _), cell in zip(parts, cells))
+    if link is None:
+        return "".join(square * cell for (square, *_), cell in zip(parts, cells))
+    return "".join(
+        f'[{square}]({link}/{state} "{count} {label}")' * cell
+        for (square, count, state, label), cell in zip(parts, cells)
+    )
 
 
 def cell(text):
@@ -151,7 +163,7 @@ def comment_body(evaluation, builds, public_url, dashboard=False):
 
     if total:
         lines += [
-            progress_bar(counts["succeeded"], failed, counts["running"], counts["pending"]),
+            progress_bar(counts["succeeded"], failed, counts["running"], counts["pending"], detail if dashboard else None),
             "",
             "| ✅ Succeeded | ❌ Failed | 🏃 Running | ⏳ Queued |",
             "|:-:|:-:|:-:|:-:|",
@@ -185,6 +197,9 @@ def comment_body(evaluation, builds, public_url, dashboard=False):
         lines += ["", "</details>", ""]
 
     links = [f"🔗 [**View evaluation details**]({detail})"]
+    if dashboard and counts["pending"]:
+        # Opens the queued jobs with the bump button highlighted; bumping needs a click there.
+        links.append(f"⏫ [Bump {counts['pending']} queued to front]({detail}/bump)")
     if dashboard and failed:
         # The Circus Extras dashboard can open the evaluation filtered to its failures.
         links.append(f"[{failed} failed job{'' if failed == 1 else 's'}]({detail}/fail)")

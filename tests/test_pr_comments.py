@@ -57,7 +57,8 @@ class PRCommentTests(unittest.TestCase):
         body = comment_body(evaluation, builds, "https://build.example.com", dashboard=True)
         self.assertIn("> [!CAUTION]", body)
         self.assertIn("❌ **Some builds failed** · 2/2 jobs complete · ⏱️ longest job 4m 12s", body)
-        self.assertIn("🟩" * 10 + "🟥" * 10, body)
+        base = f"https://build.example.com/evaluation/{UUID(int=1)}"
+        self.assertIn(f'[🟩]({base}/ok "1 succeeded")' * 10 + f'[🟥]({base}/fail "1 failed")' * 10, body)
         self.assertIn(f"- [`checks.fmt`](https://build.example.com/build/{UUID(int=10)}) · `x86_64-linux`", body)
         self.assertIn("<details><summary>📋 All 2 jobs</summary>", body)
         passed = comment_body(evaluation, builds[1:], "https://build.example.com")
@@ -70,3 +71,19 @@ class PRCommentTests(unittest.TestCase):
         body = comment_body(evaluation, builds, "https://build.example.com", dashboard=True)
         self.assertIn(f"[**View evaluation details**](https://build.example.com/evaluation/{UUID(int=1)})", body)
         self.assertIn(f"[2 failed jobs](https://build.example.com/evaluation/{UUID(int=1)}/fail)", body)
+
+    def test_plain_comments_keep_unlinked_squares_and_no_bump_link(self):
+        evaluation = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
+        body = comment_body(evaluation, [{"status": "succeeded"}, {"status": "pending"}], "https://ci.example.com")
+        self.assertIn("🟩" * 10 + "⬜" * 10, body)
+        self.assertNotIn("/bump", body)
+
+    def test_dashboard_comments_link_the_queued_jobs_to_the_bump_button(self):
+        evaluation = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
+        builds = [{"status": "succeeded"}, {"status": "running"}, {"status": "pending"}, {"status": "pending"}]
+        body = comment_body(evaluation, builds, "https://build.example.com", dashboard=True)
+        base = f"https://build.example.com/evaluation/{UUID(int=1)}"
+        self.assertIn(f'[🟦]({base}/run "1 running")', body)
+        self.assertIn(f"⏫ [Bump 2 queued to front]({base}/bump)", body)
+        done = comment_body(evaluation, builds[:2], "https://build.example.com", dashboard=True)
+        self.assertNotIn("/bump", done)

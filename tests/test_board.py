@@ -331,7 +331,8 @@ class BoardRouteTests(unittest.TestCase):
         from http.client import HTTPConnection
         url = self.serve(BoardCircus())
         host, port = url.removeprefix("http://").split(":")
-        for path, target in ((f"/evaluation/{PROJECT}", f"/#eval/{PROJECT}"), (f"/evaluation/{PROJECT}/fail", f"/#eval/{PROJECT}/fail")):
+        for path, target in ((f"/evaluation/{PROJECT}", f"/#eval/{PROJECT}"), (f"/evaluation/{PROJECT}/fail", f"/#eval/{PROJECT}/fail"),
+                             (f"/evaluation/{PROJECT}/bump", f"/#eval/{PROJECT}/queued/bump")):
             connection = HTTPConnection(host, int(port), timeout=5)
             connection.request("GET", path)
             response = connection.getresponse()

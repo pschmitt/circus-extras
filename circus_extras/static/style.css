@@ -249,6 +249,8 @@ button.tip-warn:hover, button.tip-warn:focus-visible { background: var(--rule-so
 @keyframes bump-rise { 0% { transform: translateY(3px); opacity: .2; } 50% { opacity: 1; } 100% { transform: translateY(-4px); opacity: 0; } }
 @keyframes bump-launch { 0% { transform: translateY(4px); opacity: 0; } 60% { transform: translateY(-3px); opacity: 1; } 100% { transform: none; } }
 @keyframes bump-shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+.filter.bump[data-spotlight] { animation: bump-spotlight 1s ease-in-out 3; }
+@keyframes bump-spotlight { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--run) 55%, transparent); } }
 @keyframes bump-text-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 .job-list { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
 .job-list .empty { border: 0; border-radius: 0; }
@@ -703,6 +705,7 @@ dialog.palette[open]::backdrop { animation: fade-in .18s ease-out; }
   .s-run, .bar-run.r-run, .live .dot, .log-title .dot, .cursor, .working::after { animation: none !important; }
   .working::after { clip-path: none; }
   .bump-arrow, .bump-text, .tip, .scope-menu, dialog.palette, dialog.palette::backdrop { animation: none !important; }
+  .filter.bump[data-spotlight] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--run) 55%, transparent); }
   * { transition: none !important; }
 }
 

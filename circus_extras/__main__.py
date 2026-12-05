@@ -104,7 +104,7 @@ EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
 BADGE = re.compile(r"/badge/([A-Za-z0-9._-]{1,100}?)(\.svg)?")
-EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip))?")
+EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip|bump))?")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
 SESSION_COOKIES = ("circus_user_session", "circus_session")
 STREAM_INTERVAL = 3
@@ -328,7 +328,9 @@ class Handler(BaseHTTPRequestHandler):
             elif (match := BUILD_LINK.fullmatch(path)):
                 self.redirect("/#build/" + match[1])
             elif (match := EVALUATION_LINK.fullmatch(path)):
-                self.redirect("/#eval/" + match[1] + (f"/{match[2]}" if match[2] else ""))
+                # /bump only points at the bump button: a link must not bump by itself.
+                suffix = {None: "", "bump": "/queued/bump"}.get(match[2], f"/{match[2]}")
+                self.redirect("/#eval/" + match[1] + suffix)
             elif getattr(self.options, "public_badges", False) and (match := BADGE.fullmatch(path)):
                 self.badge(*match.groups())
             elif (match := PROJECT_LINK.fullmatch(path)):
