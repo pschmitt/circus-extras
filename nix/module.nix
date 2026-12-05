@@ -88,6 +88,8 @@ let
         ++ lib.optionals (kind == "arm") [
           "--overflow-state"
           nativeState
+          "--max-workers"
+          (toString nativeArm.maxWorkers)
         ]
       );
     };
@@ -334,6 +336,14 @@ in
           type = lib.types.str;
           default = "circus-native-stock.yml";
           description = "GitHub Actions workflow file for stock native workers.";
+        };
+        maxWorkers = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 4;
+          description = ''
+            Most native ARM GitHub workers running at once. Pull-request ARM
+            builds may not use QEMU, so this caps their throughput.
+          '';
         };
         githubTokenFile = lib.mkOption {
           type = lib.types.str;
