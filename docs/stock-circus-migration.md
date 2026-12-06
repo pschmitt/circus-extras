@@ -21,3 +21,19 @@ images use. Keep VM retirement in rworker for those agents.
 The deployment runs unmodified upstream Circus; circus-extras does not
 fork or patch it (see `AGENTS.md`). Behaviour that stock Circus lacks is
 built here on top of its API and files, or it is left out.
+
+## Direct database access
+
+Two `serverTuning` parts work on the Circus database itself, because the
+API has no equivalent. Check both when Circus changes its schema.
+
+- `ops/narinfo-index.sql` adds an index to `narinfo_cache` (read-only for
+  Circus data).
+- `ops/requeue-orphaned-evaluations.sql` runs before every circus-evaluator
+  start and puts the evaluations a dead evaluator left in `running` back to
+  `pending`. It is Circus's own `sweep_orphaned` statement without the age
+  limit (`git_timeout + nix_timeout + 5 min`), so it depends on the
+  `evaluations` columns `status`, `orphaned_count`, `started_at`,
+  `inputs_hash` and `evaluation_time`. It assumes one evaluator per database.
+  The API cannot cancel or requeue an evaluation, and `POST
+  /evaluations/trigger` answers 409 for a commit that already has one.

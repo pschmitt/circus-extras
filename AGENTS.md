@@ -10,3 +10,6 @@
   for it.
 - `docs/stock-circus-migration.md` lists the remaining dependencies on Circus
   behaviour. Keep it up to date when you add one.
+- Direct database access is the exception: only for what the API cannot do,
+  agreed with the user first, and listed under "Direct database access" in
+  that document.

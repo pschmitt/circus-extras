@@ -304,6 +304,21 @@ in
         default = 65536;
         description = "LimitNOFILE for circus-server.service; every cache and API client holds a socket.";
       };
+      requeueOrphanedEvaluations = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Before circus-evaluator starts, requeue the evaluations a crashed or
+          restarted evaluator left running, instead of waiting for Circus's
+          own sweep (git_timeout + nix_timeout + 5 min). Assumes this is the
+          only evaluator using the database.
+        '';
+      };
+      databaseUser = lib.mkOption {
+        type = lib.types.str;
+        default = "circus";
+        description = "PostgreSQL role circus-evaluator connects as (over the local socket).";
+      };
     };
 
     autoscaler = {
@@ -710,6 +725,30 @@ in
                 );
               };
           };
+        })
+        (lib.mkIf (tuning.enable && tuning.requeueOrphanedEvaluations) {
+          # As the evaluator's own user and role. "-": a failure (for example
+          # a Circus schema change) must not keep the evaluator down.
+          circus-evaluator.serviceConfig.ExecStartPre = [
+            "-${
+              lib.escapeShellArgs [
+                (lib.getExe' config.services.postgresql.package "psql")
+                "-X"
+                "--no-password"
+                "--quiet"
+                "--set"
+                "ON_ERROR_STOP=1"
+                "--host"
+                "/run/postgresql"
+                "--username"
+                tuning.databaseUser
+                "--dbname"
+                tuning.database
+                "--file"
+                "${../ops/requeue-orphaned-evaluations.sql}"
+              ]
+            }"
+          ];
         })
         (lib.mkIf tuning.enable {
           circus-server.serviceConfig.LimitNOFILE = tuning.openFilesLimit;
