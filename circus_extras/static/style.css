@@ -438,6 +438,7 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .slots i.on { background: var(--run); }
 .slots i.over { background: var(--warn); }
 .worker-system { font: 0.75rem var(--mono); color: var(--faint); }
+.worker-system.has-icon { align-items: center; }
 .offline summary { padding: 10px 16px; font-size: 0.75rem; color: var(--muted); cursor: pointer; }
 .offline summary:hover { color: var(--ink); }
 .effect-run { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-bottom: 1px solid var(--raised); }

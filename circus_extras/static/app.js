@@ -145,6 +145,8 @@ const REF_ICONS = {
   branch: {box: 16, fill: true, path: '<path d="M9.5 3.25a2.25 2.25 0 1 1 3 2.122V6A2.5 2.5 0 0 1 10 8.5H6a1 1 0 0 0-1 1v1.128a2.251 2.251 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.5 0v1.836A2.493 2.493 0 0 1 6 7h4a1 1 0 0 0 1-1v-.628A2.25 2.25 0 0 1 9.5 3.25Zm-6 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm8.25-.75a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM4.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z"/>'},
   pr: {box: 16, fill: true, path: '<path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/>'},
   jobset: {box: 24, fill: false, path: '<path d="M12 3 3 7.5l9 4.5 9-4.5z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/>'},
+  // A Nix system (x86_64-linux, aarch64-linux, …): a chip, the same everywhere a system is named.
+  system: {box: 24, fill: false, path: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>'},
 };
 
 function refIcon(kind) {
@@ -188,11 +190,19 @@ function jobsetInfo(projectId, name, node = el("span", "jobset-ref", name)) {
   return node;
 }
 
-// "<jobset icon+name> · system" for a job row; LEAD puts a " · " in front.
+// A Nix system with its icon; every place that names a system uses this.
+function systemLabel(system, className = "") {
+  const node = el("span", `system-ref has-icon ${className}`.trim(), system);
+  node.prepend(refIcon("system"));
+  node.title = `system ${system}`;
+  return node;
+}
+
+// "<jobset icon+name> · <system icon+name>" for a job row; LEAD puts a " · " in front.
 function jobsetMeta(evaluation, withJobset, system, lead) {
   const parts = [];
   if (withJobset && evaluation.jobset) parts.push(jobsetInfo(evaluation.project_id, evaluation.jobset));
-  if (system) parts.push(system);
+  if (system) parts.push(systemLabel(system));
   return parts.flatMap((part, index) => index || lead ? [" · ", part] : [part]);
 }
 
@@ -1066,8 +1076,8 @@ function scopeOptions() {
     const head = group?.jobs.length && !view.jobsFilter
       ? [{id: `all:${group.key || group.id}`, name: "All builds", search: "all builds", count: group.jobs.length, countTitle: "builds in this evaluation"}]
       : [];
-    return head.concat(logSiblings().map(job => ({id: job.id, name: job.name, result: job.state,
-      owner: [STATE_LABEL[job.state], job.system, job.started ? human(jobDuration(job)) : null].filter(Boolean).join(" · ")})))
+    return head.concat(logSiblings().map(job => ({id: job.id, name: job.name, result: job.state, system: job.system,
+      owner: [STATE_LABEL[job.state], job.started ? human(jobDuration(job)) : null].filter(Boolean).join(" · ")})))
       .filter(option => !query || option.name.toLowerCase().includes(query));
   }
   if (scope.anchor === "jobset-button") return jobsetOptions().filter(option => !query || option.name.toLowerCase().includes(query));
@@ -1110,7 +1120,10 @@ function renderScope() {
     }
     if (scope.anchor === "log-job") middleText(name, option.name);
     const meta = el("span", "scope-meta");
-    if (option.id) meta.append([option.owner, option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean).join(" · "));
+    if (option.id) {
+      const parts = [option.owner, option.system ? systemLabel(option.system) : null, option.rate == null ? null : `${option.rate}%`, option.time ? ago(option.time) : null].filter(Boolean);
+      meta.append(...parts.flatMap((part, index) => index ? [" · ", part] : [part]));
+    }
     if (scope.anchor === "log-job") item.classList.add("build-item");
     const count = el("span", "scope-count", option.count ? String(option.count) : "");
     count.title = option.countTitle || "evaluations on the board";
@@ -1603,7 +1616,7 @@ function jobRow(job, evaluation, multiple, target, context = false) {
     const where = el("span", "job-meta stacked");
     const lines = [withLogo(link(`#eval/${evaluation.id}`, "plain", evaluation.project || "evaluation"), evaluation.project, evaluation.repo_url)];
     if (evaluation.jobset) lines.push(jobsetInfo(evaluation.project_id, evaluation.jobset));
-    if (job.system) lines.push(job.system);
+    if (job.system) lines.push(systemLabel(job.system));
     for (const part of lines) {
       const line = el("span", "job-meta-line");
       line.append(part);
@@ -1774,7 +1787,7 @@ function workerTile(worker) {
     line.append(...facts.map(fact => el("span", "worker-fact", fact)));
     name.append(line);
   }
-  row.append(name, el("span", "worker-system", worker.system), pips, status);
+  row.append(name, systemLabel(worker.system, "worker-system"), pips, status);
   item.append(row);
   if (worker.running?.length) {
     const list = el("div", "worker-builds");
@@ -2577,6 +2590,7 @@ function logMeta(job, owner) {
     parts.push(commit, " ", repoInfo(withLogo(link(`#eval/${owner.id}`, "plain", owner.project || "evaluation"), owner.project, owner.repo_url), owner.project_id));
     if (owner.jobset) parts.push(" · ", jobsetInfo(owner.project_id, owner.jobset, link(`#eval/${owner.id}`, "plain", owner.jobset)));
   }
+  if (job.system) parts.push(" · ", systemLabel(job.system));
   // The state is the dot's colour (and its title), not repeated here.
   const dot = $("#log-dot");
   dot.title = STATE_LABEL[job.state] || job.state;
@@ -3314,7 +3328,7 @@ function workerContent(machineId) {
   const status = el("span", "pill", worker.status === "busy" ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status);
   status.dataset.state = worker.status === "offline" ? "skip" : worker.status === "busy" ? "run" : "ok";
   pills.append(status);
-  const parts = [title, el("div", "tip-note", PLATFORMS[platform].title), pills, row("system", worker.system)];
+  const parts = [title, el("div", "tip-note", PLATFORMS[platform].title), pills, row("system", systemLabel(worker.system))];
   if (worker.max_jobs) parts.push(row("slots", `${worker.jobs} of ${worker.max_jobs} in use`));
   if (worker.load != null) parts.push(row("load", `${worker.load.toFixed(2)}${worker.cpus ? ` / ${worker.cpus} cpu` : ""}`));
   if (worker.mem_total) parts.push(row("memory", `${bytes(worker.mem_used)} / ${bytes(worker.mem_total)}`));
@@ -3491,7 +3505,7 @@ function tipContent(target) {
     const pill = el("span", "pill", jobLabel(job));
     pill.dataset.state = job.state;
     if (dependencyFailed(job)) pill.dataset.dependency = "true";
-    const parts = [el("div", "tip-name", job.name), pill, row("system", job.system || "—")];
+    const parts = [el("div", "tip-name", job.name), pill, row("system", job.system ? systemLabel(job.system) : "—")];
     const worker = workerBadge(job, {card: false});
     if (worker.childNodes.length) {
       const where = job.agent && workerName(job.agent) ? link(`#workers/${job.agent}`, "plain tip-worker", ...worker.childNodes) : worker;
@@ -3989,6 +4003,12 @@ function whereBadge(group) {
   return group.branch ? refPill("branch", group.branch) : null;
 }
 
+function paletteNote(...parts) {
+  const node = el("small");
+  node.append(...parts);
+  return node;
+}
+
 function labelOf(...parts) {
   const node = el("span", "palette-label");
   for (const part of parts) {
@@ -4027,7 +4047,7 @@ function paletteEntries(query) {
   for (const worker of data.workers) {
     const busy = worker.running?.length ? ` · ${worker.running.map(entry => entry.job.name).join(", ")}` : "";
     add("Workers", worker.jobs ? "s-run" : worker.status === "offline" ? "s-skip" : "s-ok",
-      labelOf(el("span", "mono", worker.name), el("small", null, ` · ${worker.system} · ${worker.jobs ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status}${busy}`)),
+      labelOf(el("span", "mono", worker.name), paletteNote(" · ", systemLabel(worker.system), ` · ${worker.jobs ? `${worker.jobs}/${worker.max_jobs} busy` : worker.status}${busy}`)),
       `worker builder ${worker.name} ${worker.system} ${worker.status} ${(worker.running || []).map(entry => entry.job.name).join(" ")}`, go("#workers"));
   }
   if (query.length >= 2) {
@@ -4037,7 +4057,7 @@ function paletteEntries(query) {
       seen.add(entry.job.id);
       const {job, evaluation} = entry;
       add(section, `s-${job.state}`, labelOf(el("span", "mono", job.name),
-        badges(repoBadge(evaluation.project, evaluation.repo_url), shaBadge(evaluation.commit), jobsetBadge(evaluation.jobset))),
+        badges(repoBadge(evaluation.project, evaluation.repo_url), shaBadge(evaluation.commit), jobsetBadge(evaluation.jobset), job.system ? systemLabel(job.system) : null)),
         `job build log ${job.name} ${evaluation.project} ${evaluation.commit} ${evaluation.jobset || ""} ${job.system} ${STATE_LABEL[job.state]}`,
         () => openBuild(entry), STATE_LABEL[job.state]);
     };
