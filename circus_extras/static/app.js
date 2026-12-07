@@ -3057,7 +3057,8 @@ function action(label, onClick) {
 }
 
 // Every action button in a hover card (and in the log's notes) gets an icon that matches
-// its label. It is a data attribute drawn by CSS, so a label that changes ("Copied") keeps it.
+// its label, as an inline SVG like the app's other icons. A label that is replaced
+// ("Copied") gets its icon back from the observer.
 const ACTION_ICONS = [
   [/^(show|tail)\b.*log|^open that job/i, "log"],
   [/^(raw|cache) log/i, "file"],
@@ -3066,16 +3067,37 @@ const ACTION_ICONS = [
   [/^(pr #|pull request)/i, "pr"],
   [/^branch/i, "branch"],
   [/^repository/i, "repo"],
-  [/^copy/i, "copy"],
+  [/^cop(y|ied)|^couldn't copy/i, "copy"],
   [/^worker/i, "server"],
   [/^publishing/i, "publish"],
   [/^bump/i, "bump"],
 ];
+const ACTION_PATHS = {
+  log: '<path d="m4 17 6-5-6-5"/><path d="M12 19h8"/>',
+  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  commit: '<circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/>',
+  pr: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4m2.5-2.5L11 6l2.5 2.5"/>',
+  branch: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7M18 8.5a6 6 0 0 1-6 6H8"/>',
+  repo: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+  server: '<rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/>',
+  publish: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+  bump: '<path d="M12 20V5"/><path d="m6 11 6-6 6 6"/><path d="M5 3h14"/>'
+};
 
 function iconActions(root) {
-  for (const node of root.querySelectorAll(".tip-action:not([data-icon])")) {
-    const icon = ACTION_ICONS.find(([pattern]) => pattern.test(node.textContent.trim()))?.[1];
-    if (icon) node.dataset.icon = icon;
+  for (const node of root.querySelectorAll(".tip-action")) {
+    if (node.querySelector(":scope > .action-icon")) continue;
+    const icon = node.dataset.icon || ACTION_ICONS.find(([pattern]) => pattern.test(node.textContent.trim()))?.[1];
+    if (!icon) continue;
+    node.dataset.icon = icon;
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "action-icon");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = ACTION_PATHS[icon];
+    node.prepend(svg);
   }
 }
 for (const root of [tip, logBody]) {
@@ -3288,8 +3310,10 @@ function forgeContent(key, target) {
   pill.dataset.pr = state;
   const head = el("div", "tip-pills");
   head.append(pill, refPill("pr", `#${data.number}`));
-  const branches = el("span", "tip-where wrap");
-  branches.append(refPill("branch", data.head), "→", refPill("branch", data.base));
+  // One line, head → base: a long head branch is cut short (its full name is the title).
+  const branches = el("span", "tip-branches");
+  const tree = branch => `https://github.com/${slug}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`;
+  branches.append(refPill("branch", data.head, tree(data.head)), el("span", "tip-arrow", "→"), refPill("branch", data.base, tree(data.base)));
   const parts = [el("div", "tip-title", data.title), head,
     row("author", who(data.author)), row("branch", branches), row("opened", when(data.created_at))];
   if (data.merged_at) parts.push(row("merged", when(data.merged_at)));
@@ -3304,10 +3328,236 @@ function forgeContent(key, target) {
     labels.append(...data.labels.map(name => el("span", "pill", name)));
     parts.push(labels);
   }
-  const body = plainText(data.body).replace(/<!--[\s\S]*?-->/g, "").trim();
-  if (body) parts.push(el("div", "tip-message", body.length > 400 ? `${body.slice(0, 400)}…` : body));
+  // Not plainText: its escape-code cleanup would eat "[n" of a Markdown link "[name](…)".
+  const body = String(data.body || "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (body) {
+    const message = el("div", "tip-message md");
+    message.append(markdown(body));
+    parts.push(message);
+  }
   parts.push(row("repository", repoLabel(slug)), actions);
   return parts;
+}
+
+/* ---------- Markdown (pull request descriptions) ---------- */
+
+// A small GitHub-flavoured Markdown renderer for pull request bodies. It builds DOM nodes and
+// never inserts HTML from the text: tags it does not know are dropped, links only go to http(s).
+const CALLOUTS = {NOTE: "Note", TIP: "Tip", IMPORTANT: "Important", WARNING: "Warning", CAUTION: "Caution"};
+
+function safeUrl(url) {
+  try {
+    const parsed = new URL(url, location.href);
+    return /^(https?|mailto):$/.test(parsed.protocol) ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function mdInline(text) {
+  const out = [];
+  const pattern = /(`+)([\s\S]+?)\1|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/;
+  let rest = text;
+  while (rest) {
+    const match = rest.match(pattern);
+    if (!match) {
+      out.push(rest);
+      break;
+    }
+    if (match.index) out.push(rest.slice(0, match.index));
+    const [whole, , code, alt, src, label, href, bold, bold2, strike, em, em2, bare] = match;
+    if (code != null) out.push(el("code", null, code.trim()));
+    else if (src != null) {
+      // Images stay links: a hover card does not load pictures from elsewhere.
+      const url = safeUrl(src);
+      out.push(url ? external(url, null, alt || "image") : alt);
+    } else if (label != null) {
+      const url = safeUrl(href);
+      if (url) out.push(external(url, null, ...mdInline(label)));
+      else out.push(...mdInline(label));
+    } else if (bold != null || bold2 != null) {
+      const node = el("strong");
+      node.append(...mdInline(bold ?? bold2));
+      out.push(node);
+    } else if (strike != null) {
+      const node = el("del");
+      node.append(...mdInline(strike));
+      out.push(node);
+    } else if (em != null || em2 != null) {
+      const node = el("em");
+      node.append(...mdInline(em ?? em2));
+      out.push(node);
+    } else if (bare) out.push(external(bare, null, bare));
+    rest = rest.slice(match.index + whole.length);
+  }
+  return out;
+}
+
+const MD_LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const MD_TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+function mdCells(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, "|"));
+}
+
+function mdStartsBlock(line, next) {
+  return /^\s*(```|~~~|#{1,6}\s|>)/.test(line) || MD_LIST.test(line) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(line)
+    || (line.includes("|") && next != null && MD_TABLE_RULE.test(next) && next.includes("-"));
+}
+
+function mdBlocks(lines) {
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      const code = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) code.push(lines[i++]);
+      i++;
+      const pre = el("pre");
+      pre.append(el("code", null, code.join("\n")));
+      out.push(pre);
+      continue;
+    }
+    const heading = line.match(/^\s*(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (heading) {
+      const node = el("div", `md-h md-h${heading[1].length}`);
+      node.append(...mdInline(heading[2]));
+      out.push(node);
+      i++;
+      continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      out.push(el("hr"));
+      i++;
+      continue;
+    }
+    if (line.includes("|") && MD_TABLE_RULE.test(lines[i + 1] || "") && lines[i + 1].includes("-")) {
+      const align = mdCells(lines[i + 1]).map(cell => cell.endsWith(":") ? (cell.startsWith(":") ? "center" : "right") : "");
+      const table = el("table");
+      const head = el("tr");
+      for (const [index, cell] of mdCells(line).entries()) {
+        const th = el("th");
+        th.append(...mdInline(cell));
+        if (align[index]) th.style.textAlign = align[index];
+        head.append(th);
+      }
+      table.append(head);
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const row = el("tr");
+        for (const [index, cell] of mdCells(lines[i]).entries()) {
+          const td = el("td");
+          td.append(...mdInline(cell));
+          if (align[index]) td.style.textAlign = align[index];
+          row.append(td);
+        }
+        table.append(row);
+        i++;
+      }
+      const wrap = el("div", "md-table");
+      wrap.append(table);
+      out.push(wrap);
+      continue;
+    }
+    if (/^\s*>/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*>\s?/, ""));
+      const callout = quoted[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i);
+      const node = el(callout ? "div" : "blockquote", callout ? "md-callout" : null);
+      if (callout) {
+        const type = callout[1].toUpperCase();
+        node.dataset.type = type.toLowerCase();
+        node.append(el("div", "md-callout-title", CALLOUTS[type]));
+        quoted.shift();
+      }
+      node.append(...mdBlocks(quoted));
+      out.push(node);
+      continue;
+    }
+    const item = line.match(MD_LIST);
+    if (item) {
+      const indent = item[1].length;
+      const list = el(/\d/.test(item[2]) ? "ol" : "ul");
+      if (/^\d+/.test(item[2]) && parseInt(item[2], 10) !== 1) list.start = parseInt(item[2], 10);
+      while (i < lines.length) {
+        const current = lines[i].match(MD_LIST);
+        if (!current || current[1].length !== indent) break;
+        // The item's own text, then the lines indented under it (nested lists, more text).
+        const body = [current[3]];
+        i++;
+        while (i < lines.length) {
+          const next = lines[i];
+          if (!next.trim()) {
+            const following = lines[i + 1];
+            if (following && following.match(/^\s*/)[0].length > indent && following.trim()) { body.push(""); i++; continue; }
+            break;
+          }
+          const nested = next.match(MD_LIST);
+          if (nested && nested[1].length <= indent) break;
+          if (!nested && next.match(/^\s*/)[0].length <= indent && mdStartsBlock(next, lines[i + 1])) break;
+          body.push(next.slice(Math.min(next.match(/^\s*/)[0].length, indent + 2)));
+          i++;
+        }
+        const li = el("li");
+        const task = body[0].match(/^\[([ xX])\]\s+(.*)$/);
+        if (task) {
+          li.classList.add("md-task");
+          const box = el("input");
+          box.type = "checkbox";
+          box.disabled = true;
+          box.checked = task[1] !== " ";
+          li.append(box, " ");
+          body[0] = task[2];
+        }
+        const [first, ...more] = body;
+        li.append(...mdInline(first));
+        if (more.some(text => text.trim())) li.append(...mdBlocks(more));
+        list.append(li);
+      }
+      out.push(list);
+      continue;
+    }
+    // A paragraph: lines up to a blank line or the start of another block.
+    const text = [line.trim()];
+    i++;
+    while (i < lines.length && lines[i].trim() && !mdStartsBlock(lines[i], lines[i + 1])) text.push(lines[i++].trim());
+    const paragraph = el("p");
+    text.forEach((part, index) => {
+      // Two trailing spaces or a backslash end a line; otherwise lines join like on GitHub.
+      if (index) paragraph.append(/(\s{2}|\\)$/.test(text[index - 1]) ? el("br") : " ");
+      paragraph.append(...mdInline(part.replace(/\\$/, "")));
+    });
+    out.push(paragraph);
+  }
+  return out;
+}
+
+function markdown(text) {
+  // The HTML that pull request templates use: <details> and <summary> become a collapsible
+  // section, <br> a line break; every other tag is dropped.
+  const source = String(text).replace(/\r\n?/g, "\n").replace(/<br\s*\/?>/gi, "  \n");
+  const fragment = document.createDocumentFragment();
+  const stack = [fragment];
+  for (const part of source.split(/(<details[^>]*>|<\/details>|<summary[^>]*>[\s\S]*?<\/summary>)/i)) {
+    if (/^<details/i.test(part)) {
+      const details = el("details");
+      stack.at(-1).append(details);
+      stack.push(details);
+    } else if (/^<\/details>/i.test(part)) {
+      if (stack.length > 1) stack.pop();
+    } else if (/^<summary/i.test(part)) {
+      const summary = el("summary");
+      summary.append(...mdInline(part.replace(/<[^>]+>/g, "").trim()));
+      stack.at(-1).append(summary);
+    } else if (part.trim()) {
+      stack.at(-1).append(...mdBlocks(part.replace(/<\/?[a-z][^>]*>/gi, "").split("\n")));
+    }
+  }
+  return fragment;
 }
 
 // What a clicked label used to open, offered in its card: an evaluation or a filtered page.
@@ -3446,8 +3696,11 @@ function verifiedPill() {
 }
 
 // Branch and pull request labels as they look on the cards, without hover cards of their own.
-function refPill(kind, label) {
-  const node = el("span", "ref", label);
+function refPill(kind, label, href = null) {
+  // The label sits in its own span so a long branch name is cut short instead of wrapping.
+  const node = href ? external(href, "ref") : el("span", "ref");
+  node.append(el("span", "ref-text", label));
+  node.title = label;
   if (kind === "pr") node.dataset.kind = "pr";
   node.prepend(refIcon(kind));
   return node;
@@ -3460,8 +3713,12 @@ function tipRepo(name, projectId, url) {
   return withLogo(node, name, url);
 }
 
+// A GitHub repository in a hover card: its evaluations here when Circus builds it, else GitHub.
 function repoLabel(slug) {
-  return withLogo(el("span", "tip-repo-name", slug), slug.split("/").pop(), `https://github.com/${slug}`);
+  const url = `https://github.com/${slug}`;
+  const repo = view.data?.repos?.find(item => githubSlug(item.url || "") === slug);
+  if (repo) return tipRepo(slug, repo.id, url);
+  return withLogo(external(url, "tip-repo-name tip-repo-link", slug), slug.split("/").pop(), url);
 }
 
 // A label shown inside a hover card keeps its look but gets no hover card of its own.

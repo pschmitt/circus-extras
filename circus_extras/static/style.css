@@ -599,6 +599,14 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur
 .tip-worker .platform { width: 14px; height: 14px; }
 .tip-where.wrap { flex-wrap: wrap; justify-content: flex-end; gap: 4px 6px; }
 .tip-row .ref { font-size: 0.6875rem; }
+.tip-row b { min-width: 0; }
+.ref { max-width: 100%; min-width: 0; }
+.ref-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.ref:hover { filter: brightness(1.2); }
+.tip-branches { display: flex; align-items: center; justify-content: flex-end; gap: 5px; min-width: 0; }
+.tip-branches > .ref:first-child { flex: 0 1 auto; }
+.tip-branches > .ref:last-child, .tip-arrow { flex: none; }
+.tip-arrow { color: var(--faint); }
 .pill.verified { cursor: help; }
 /* The commit pill in small print (log header, repository rows, hover cards). */
 /* The meta line wraps between its parts instead of cutting the counts off. */
@@ -619,21 +627,9 @@ a.tip-repo-link:hover .logo-label { text-decoration: underline; }
 .tip-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; border-top: 1px solid #2a2d33; margin-top: 2px; }
 .tip-action { font: 500 0.75rem var(--sans); padding: 5px 10px; border-radius: 6px; background: #262930; color: var(--ink); text-decoration: none; }
 .tip-action:hover { background: #30343c; color: var(--ink-strong); }
-/* Action icons: drawn from data-icon (set by iconActions in app.js). */
+/* Action icons (iconActions in app.js): inline, stroked like the other icons. */
 .tip-action[data-icon] { display: inline-flex; align-items: center; gap: 6px; }
-.tip-action[data-icon]::before { content: ""; flex: none; width: 13px; height: 13px; background: currentColor; opacity: .8;
-  -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
-.tip-action[data-icon="log"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 17 6-5-6-5'/%3E%3Cpath d='M12 19h8'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="file"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z'/%3E%3Cpath d='M14 3v6h6M8 13h8M8 17h5'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="grid"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='3' y='14' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='14' width='7' height='7' rx='1.5'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="commit"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3Cpath d='M3 12h5.5M15.5 12H21'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="pr"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='6' r='2.5'/%3E%3Ccircle cx='6' cy='18' r='2.5'/%3E%3Ccircle cx='18' cy='18' r='2.5'/%3E%3Cpath d='M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4m2.5-2.5L11 6l2.5 2.5'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="branch"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='6' r='2.5'/%3E%3Ccircle cx='6' cy='18' r='2.5'/%3E%3Ccircle cx='18' cy='6' r='2.5'/%3E%3Cpath d='M6 8.5v7M18 8.5a6 6 0 0 1-6 6H8'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="repo"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z'/%3E%3Cpath d='M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="copy"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='13' height='13' rx='2'/%3E%3Cpath d='M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="server"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='6' rx='1.5'/%3E%3Crect x='4' y='14' width='16' height='6' rx='1.5'/%3E%3Cpath d='M8 7h.01M8 17h.01'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="publish"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12'/%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3Cpath d='M5 21h14'/%3E%3C/svg%3E"); }
-.tip-action[data-icon="bump"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20V5'/%3E%3Cpath d='m6 11 6-6 6 6'/%3E%3Cpath d='M5 3h14'/%3E%3C/svg%3E"); }
+.tip-action .action-icon { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
 
 /* one page per nav entry */
 body:not([data-page="evals"]) #totals,
@@ -769,7 +765,42 @@ dialog.palette[open]::backdrop { animation: fade-in .18s ease-out; }
 .tip.wide { max-width: min(420px, calc(100vw - 16px)); }
 .tip-title { font-weight: 600; color: var(--ink-strong); font-size: 0.8125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .tip-message { white-space: pre-wrap; color: var(--ink); font: 0.75rem/1.45 var(--mono); max-height: 11em; overflow: auto; overflow-wrap: anywhere; padding: 6px 8px; background: #16181c; border-radius: 6px; }
-.tip-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Markdown in a hover card (pull request descriptions). */
+.tip-message.md { white-space: normal; font: 0.75rem/1.5 var(--sans); max-height: 18em; padding: 8px 10px; }
+.md > :first-child, .md blockquote > :first-child, .md-callout > :nth-child(2), .md li > :first-child { margin-top: 0; }
+.md > :last-child, .md blockquote > :last-child, .md-callout > :last-child, .md li > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md-table, .md-callout, .md details { margin: 0 0 8px; }
+.md .md-h { margin: 10px 0 6px; font-weight: 600; color: var(--ink-strong); }
+.md .md-h1, .md .md-h2 { font-size: 0.875rem; padding-bottom: 3px; border-bottom: 1px solid #2a2d33; }
+.md .md-h3 { font-size: 0.8125rem; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md li + li { margin-top: 2px; }
+.md li.md-task { list-style: none; margin-left: -1.2em; }
+.md li.md-task input { margin: 0 4px 0 0; vertical-align: -1px; }
+.md code { font: 0.6875rem var(--mono); padding: 1px 4px; border-radius: 4px; background: #23262c; }
+.md pre { padding: 6px 8px; border-radius: 6px; background: #0f1013; overflow: auto; white-space: pre; }
+.md pre code { padding: 0; background: none; }
+.md a { color: #8fb4ff; text-decoration: none; }
+.md a:hover { text-decoration: underline; }
+.md hr { border: 0; border-top: 1px solid #2a2d33; margin: 8px 0; }
+.md blockquote { padding-left: 10px; border-left: 3px solid #3a3d44; color: var(--muted); }
+.md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 0.6875rem; }
+.md th, .md td { overflow-wrap: normal; word-break: normal; white-space: nowrap; padding: 3px 7px; border: 1px solid #2a2d33; text-align: left; vertical-align: top; }
+.md th { background: #1d1f24; font-weight: 600; color: var(--ink-strong); }
+.md details { padding: 4px 8px; border: 1px solid #2a2d33; border-radius: 6px; }
+.md summary { cursor: pointer; color: var(--ink-strong); font-weight: 500; }
+.md details[open] > summary { margin-bottom: 6px; }
+/* GitHub callouts: > [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]. */
+.md-callout { --tone: var(--run); padding: 6px 10px; border-left: 3px solid var(--tone); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--tone) 9%, transparent); }
+.md-callout[data-type="tip"] { --tone: var(--ok); }
+.md-callout[data-type="important"] { --tone: #a371f7; }
+.md-callout[data-type="warning"] { --tone: var(--warn); }
+.md-callout[data-type="caution"] { --tone: var(--fail); }
+.md-callout-title { margin-bottom: 3px; font-weight: 600; color: var(--tone); }
+.tip-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* Every label in a hover card's pill row is the same height: state pills, refs, SHAs. */
+.tip-pills > :is(.pill, .ref, .sha) { box-sizing: border-box; display: inline-flex; align-items: center; align-self: center; height: 20px; padding-block: 0; font-size: 0.6875rem; line-height: 1; }
 .tip-pills .pill.mono { font-family: var(--mono); }
 .tip-note { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .tip-changes .plus { color: #7fdca8; } .tip-changes .minus { color: #ff9a9d; }
