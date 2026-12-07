@@ -3859,6 +3859,15 @@ function placeTip(target) {
   left = Math.max(8, Math.min(left, innerWidth - width - 8));
   let top = box.top - height - 6;
   if (top < 60) top = box.bottom + 6;
+  // A worker's slots: beside the row of slots, not over the slot rows of the other
+  // workers, so the pointer can go on from slot to slot.
+  const slots = target.closest(".slots");
+  if (slots) {
+    const row = slots.getBoundingClientRect();
+    left = row.right + 12 + width <= innerWidth - 8 ? row.right + 12 : row.left - 12 - width;
+    left = Math.max(8, left);
+    top = Math.max(60, Math.min(box.top + box.height / 2 - height / 2, innerHeight - height - 8));
+  }
   tip.style.left = `${left}px`;
   tip.style.top = `${top}px`;
 }
