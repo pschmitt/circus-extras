@@ -676,7 +676,7 @@ function renderRepos(repos) {
     const bars = el("span", "bars");
     const longest = Math.max(1, ...repo.runs.map(run => run.duration || 0));
     for (const run of repo.runs) {
-      view.runs.set(run.id, {...run, repo: repo.name, repo_url: repo.url});
+      view.runs.set(run.id, {...run, repo: repo.name, repo_id: repo.id, repo_url: repo.url});
       const bar = link(`#eval/${run.id}`, `bar-run r-${run.result}`);
       bar.dataset.run = run.id;
       bar.setAttribute("aria-label", `${run.commit.slice(0, 7)} ${STATE_LABEL[run.result] || run.result}`);
@@ -1296,9 +1296,10 @@ const EVAL_SHOW = [
 function loadEvalFilter() {
   try {
     const saved = JSON.parse(localStorage.getItem("evalFilter") || "{}");
-    return {hideSuperseded: Boolean(saved.hideSuperseded), show: EVAL_SHOW.some(([key]) => key === saved.show) ? saved.show : "all"};
+    // Superseded evaluations are hidden until the switch in the filter menu turns that off.
+    return {hideSuperseded: saved.hideSuperseded ?? true, show: EVAL_SHOW.some(([key]) => key === saved.show) ? saved.show : "all"};
   } catch {
-    return {hideSuperseded: false, show: "all"};
+    return {hideSuperseded: true, show: "all"};
   }
 }
 
@@ -1343,7 +1344,8 @@ function filterButton() {
   button.setAttribute("aria-label", "Filter evaluations");
   button.setAttribute("aria-haspopup", "dialog");
   button.setAttribute("aria-expanded", String(Boolean(filterMenu.isConnected && !filterMenu.hidden)));
-  if (filterActive()) button.classList.add("active");
+  // Hiding superseded evaluations is the default: only a phase filter marks the button.
+  if (view.listFilter.show !== "all") button.classList.add("active");
   const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   icon.setAttribute("viewBox", "0 0 24 24");
   icon.setAttribute("aria-hidden", "true");
@@ -3040,6 +3042,32 @@ function action(label, onClick) {
   return button;
 }
 
+// Every action button in a hover card (and in the log's notes) gets an icon that matches
+// its label. It is a data attribute drawn by CSS, so a label that changes ("Copied") keeps it.
+const ACTION_ICONS = [
+  [/^(show|tail)\b.*log|^open that job/i, "log"],
+  [/^(raw|cache) log/i, "file"],
+  [/evaluation/i, "grid"],
+  [/^commit/i, "commit"],
+  [/^(pr #|pull request)/i, "pr"],
+  [/^branch/i, "branch"],
+  [/^repository/i, "repo"],
+  [/^copy/i, "copy"],
+  [/^worker/i, "server"],
+  [/^publishing/i, "publish"],
+  [/^bump/i, "bump"],
+];
+
+function iconActions(root) {
+  for (const node of root.querySelectorAll(".tip-action:not([data-icon])")) {
+    const icon = ACTION_ICONS.find(([pattern]) => pattern.test(node.textContent.trim()))?.[1];
+    if (icon) node.dataset.icon = icon;
+  }
+}
+for (const root of [tip, logBody]) {
+  new MutationObserver(() => iconActions(root)).observe(root, {childList: true, subtree: true});
+}
+
 // Move queued builds (and the queued builds they wait for) to the front of the queue.
 function bumpButton(kind, ids, label, className) {
   const key = `${kind}:${ids.join(",")}`;
@@ -3411,6 +3439,13 @@ function refPill(kind, label) {
   return node;
 }
 
+// A repository in a hover card: a link to its evaluations when Circus knows the project.
+function tipRepo(name, projectId, url) {
+  const node = projectId ? link(`#repo/${projectId}`, "tip-repo-name tip-repo-link", name) : el("span", "tip-repo-name", name);
+  if (projectId) node.title = `Evaluations of ${name}`;
+  return withLogo(node, name, url);
+}
+
 function repoLabel(slug) {
   return withLogo(el("span", "tip-repo-name", slug), slug.split("/").pop(), `https://github.com/${slug}`);
 }
@@ -3468,7 +3503,7 @@ function tipContent(target) {
     if (job.started) parts.push(row("started", clock(job.started)));
     const where = el("span", "tip-where");
     where.append(plainLabel(commitLink(evaluation.commit, evaluation.repo_url)), " ",
-      withLogo(el("span", "tip-repo-name", evaluation.project), evaluation.project, evaluation.repo_url));
+      tipRepo(evaluation.project, evaluation.project_id, evaluation.repo_url));
     parts.push(row("commit", where));
     if (job.warnings) {
       const count = el("button", "tip-warn");
@@ -3505,7 +3540,7 @@ function tipContent(target) {
     const site = forge(run.repo_url);
     if (site) actions.append(external(site.commit(run.commit), "tip-action", "Commit ↗"));
     const title = el("div", "tip-name tip-where");
-    title.append(withLogo(el("span", "tip-repo-name", run.repo), run.repo, run.repo_url), shaLabel(run.commit, run.repo_url));
+    title.append(tipRepo(run.repo, run.repo_id, run.repo_url), shaLabel(run.commit, run.repo_url));
     return [title, pill,
       row("duration", run.duration == null ? "—" : human(run.duration)), row("evaluated", clock(run.time)),
       ...(run.jobsets > 1 ? [row("jobsets", String(run.jobsets))] : []), actions];
