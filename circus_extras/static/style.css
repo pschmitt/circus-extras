@@ -437,6 +437,8 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .slots i { width: 18px; height: 8px; border-radius: 2px; background: var(--rule); }
 .slots i.on { background: var(--run); }
 .slots i.over { background: var(--warn); }
+.slots i[data-build] { cursor: pointer; }
+.slots i[data-build]:hover { outline: 1px solid var(--ink); outline-offset: 1px; }
 .worker-system { font: 0.75rem var(--mono); color: var(--faint); }
 .worker-system.has-icon { align-items: center; }
 .offline summary { padding: 10px 16px; font-size: 0.75rem; color: var(--muted); cursor: pointer; }

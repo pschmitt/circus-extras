@@ -1771,7 +1771,16 @@ function workerTile(worker) {
   status.dataset.busy = String(worker.jobs > 0);
   const pips = el("span", "slots");
   for (let slot = 0; slot < Math.min(Math.max(worker.max_jobs, worker.jobs), 16); slot++) {
-    pips.append(el("i", slot < worker.jobs ? (slot < worker.max_jobs ? "on" : "on over") : null));
+    const pip = el("i", slot < worker.jobs ? (slot < worker.max_jobs ? "on" : "on over") : null);
+    // A busy slot is its build: hovering it opens the build's card (log, evaluation,
+    // commit), a click opens the build, like the job's line below.
+    const entry = slot < worker.jobs ? worker.running?.[slot] : null;
+    if (entry) {
+      pip.dataset.build = entry.job.id;
+      pip.addEventListener("click", () => openBuild(entry));
+    }
+    else if (slot >= worker.jobs) pip.title = "free slot";
+    pips.append(pip);
   }
   const name = el("span", "worker-id");
   const heading = el("span", "worker-heading");
