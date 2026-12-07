@@ -2918,10 +2918,19 @@ function tail(id) {
   }
 }
 
+// The log column sits beside the evaluations, or below them when the window is too narrow
+// for both (the layout wraps).
+function logBeside() {
+  const evals = $(".evals");
+  return !evals || logSection.closest(".side").getBoundingClientRect().left > evals.getBoundingClientRect().left + 1;
+}
+
 // On wide screens the log pane fills the space from its top edge to the bottom of the window,
 // so its last lines are in view before the page is scrolled far enough for it to stick.
+// Below the evaluations it keeps its window-high default size: fitted there, every scroll
+// down would raise its top edge and grow it upwards.
 function fitLog() {
-  if (matchMedia("(max-width: 760px)").matches || logSection.classList.contains("maximized")) {
+  if (matchMedia("(max-width: 760px)").matches || logSection.classList.contains("maximized") || !logBeside()) {
     logSection.style.removeProperty("height");
     return;
   }
