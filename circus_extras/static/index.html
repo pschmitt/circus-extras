@@ -63,6 +63,7 @@
       </section>
 
       <aside class="side">
+        <div class="side-resize" role="separator" aria-orientation="vertical" aria-label="Resize the log" title="Drag to resize the log (double-click resets)" tabindex="0"></div>
         <section id="log" class="log" aria-label="Build log" data-open="true">
           <span class="grabber" aria-hidden="true"></span>
           <div class="log-head">
@@ -96,12 +97,16 @@
         <div class="panel-head">
           <h2 id="repos-title">Repositories</h2>
           <span class="head-tools">
+            <label class="repo-filter">
+              <input id="repo-filter" type="search" placeholder="filter repositories…" autocomplete="off" spellcheck="false" aria-label="Filter repositories">
+              <span id="repo-filter-count" class="small muted mono"></span>
+            </label>
             <span class="small muted">last 10 pushes · bar height = duration</span>
             <label class="sort small muted">sort by
               <select id="repo-sort">
-                <option value="name">name</option>
-                <option value="recent">latest push</option>
                 <option value="failing">failing first</option>
+                <option value="recent">latest push</option>
+                <option value="name">name</option>
                 <option value="slowest">slowest first</option>
               </select>
             </label>
@@ -132,7 +137,7 @@
              placeholder="Jump to an evaluation, job, build log, repository, worker…" aria-label="Search" aria-controls="palette-list">
     </div>
     <div class="palette-list" id="palette-list" role="listbox"></div>
-    <footer><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span><span class="palette-tip">Type part of a job name to search every build</span></footer>
+    <footer><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span><span class="palette-tip">Type part of a job name to search every build</span><span class="palette-keys"><kbd>j</kbd> <kbd>k</kbd> next / previous · <kbd>f</kbd> first failure · arrows move between squares</span></footer>
   </dialog>
 </body>
 </html>

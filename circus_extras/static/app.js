@@ -67,6 +67,7 @@ const view = {
   selected: null,         // build id picked by the viewer
   follow: true,
   log: {id: null, state: null, stream: null, lines: 0, warnFor: null},
+  effectsOpen: new Set(),  // commits whose folded effects are shown
   extra: new Map(),       // builds opened by permalink that are not on the board
   cardFilters: new Map(),  // group key -> job name filter typed into that card
   cardFilterOpen: new Set(),  // group keys whose filter is expanded while still empty
@@ -196,12 +197,28 @@ function jobsetMeta(evaluation, withJobset, system, lead) {
 }
 
 // A repository's logo from GitHub (.github/logo.svg and the like), over a lettered placeholder.
+const pageStart = Date.now();
 const logoState = new Map();  // slug -> "ok" | time (ms) the logo last failed to load
 const LOGO_RETRY = 5 * 60 * 1000;
+// Repositories without a logo are remembered across reloads for a while, so the
+// dashboard does not ask for (and log a 404 for) every missing logo on each visit.
+const LOGO_FORGET = 12 * 60 * 60 * 1000;
+try {
+  for (const [slug, time] of Object.entries(JSON.parse(localStorage.getItem("logo-missing") || "{}"))) {
+    if (Date.now() - time < LOGO_FORGET) logoState.set(slug, time);
+  }
+} catch { /* nothing remembered */ }
 
 function logoMissing(slug) {
   const state = logoState.get(slug);
-  return typeof state === "number" && Date.now() - state < LOGO_RETRY;
+  if (typeof state !== "number") return false;
+  // A failure seen in this page is retried after a few minutes; a remembered one after hours.
+  return Date.now() - state < (state < pageStart ? LOGO_FORGET : LOGO_RETRY);
+}
+
+function rememberMissingLogos() {
+  const missing = Object.fromEntries([...logoState].filter(([, state]) => typeof state === "number"));
+  try { localStorage.setItem("logo-missing", JSON.stringify(missing)); } catch { /* private mode */ }
 }
 
 function repoLogo(repo, size = "") {
@@ -216,9 +233,14 @@ function repoLogo(repo, size = "") {
   image.loading = "lazy";
   image.src = `/board/logo?repo=${encodeURIComponent(slug)}`;
   if (logoState.get(slug) === "ok") node.classList.add("has-logo");
-  image.addEventListener("load", () => { logoState.set(slug, "ok"); node.classList.add("has-logo"); });
+  image.addEventListener("load", () => {
+    const remembered = typeof logoState.get(slug) === "number";
+    logoState.set(slug, "ok");
+    if (remembered) rememberMissingLogos();
+    node.classList.add("has-logo");
+  });
   // A failure (no logo, or the dashboard was still starting) is retried after a while.
-  image.addEventListener("error", () => { logoState.set(slug, Date.now()); image.remove(); });
+  image.addEventListener("error", () => { logoState.set(slug, Date.now()); rememberMissingLogos(); image.remove(); });
   node.append(image);
   return node;
 }
@@ -261,6 +283,17 @@ function isDetail(group) {
   return Boolean(view.evalId && group.evaluations?.some(row => row.id === view.evalId));
 }
 
+// Trailers at the end of a commit message ("Co-Authored-By: …", "Signed-off-by: …") say
+// nothing about the change: leave them out of the card.
+const TRAILER = /^[A-Za-z][A-Za-z0-9-]*: \S/;
+
+function withoutTrailers(body) {
+  const paragraphs = body.split(/\n\s*\n/);
+  const last = paragraphs.at(-1)?.split("\n") || [];
+  if (last.length && last.every(line => TRAILER.test(line) || /^\s/.test(line)) && TRAILER.test(last[0])) paragraphs.pop();
+  return paragraphs.join("\n\n").trim();
+}
+
 // On an evaluation's own page the card has room for the whole commit message from GitHub.
 function commitPanel(group) {
   const slug = githubSlug(group.repo_url);
@@ -274,7 +307,7 @@ function commitPanel(group) {
   const data = entry?.data;
   if (!data) return entry?.loading ? el("div", "commit-panel muted small", "loading the commit message…") : null;
   const panel = el("div", "commit-panel");
-  const body = data.message.split("\n").slice(1).join("\n").trim();
+  const body = withoutTrailers(data.message.split("\n").slice(1).join("\n").trim());
   if (body) panel.append(el("div", "commit-body", body));
   const meta = el("div", "commit-meta small muted");
   const author = data.author;
@@ -617,9 +650,13 @@ function renderRepos(repos) {
   const sorters = {
     name: (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base"}),
     recent: (a, b) => latest(b) - latest(a),
-    failing: (a, b) => (a.pass_rate ?? 101) - (b.pass_rate ?? 101),
+    // A repository whose latest push failed comes first, then the lowest pass rate.
+    failing: (a, b) => (b.runs.at(-1)?.result === "fail") - (a.runs.at(-1)?.result === "fail") || (a.pass_rate ?? 101) - (b.pass_rate ?? 101),
     slowest: (a, b) => (b.median ?? -1) - (a.median ?? -1),
   };
+  const query = $("#repo-filter").value.trim().toLowerCase();
+  const total = repos.length;
+  if (query) repos = repos.filter(repo => repo.name.toLowerCase().includes(query));
   repos = [...repos].sort((a, b) => (sorters[sort] || sorters.name)(a, b) || sorters.name(a, b));
   const rows = repos.map(repo => {
     const row = el("div", "repo");
@@ -668,7 +705,8 @@ function renderRepos(repos) {
     });
     return row;
   });
-  $("#repo-list").replaceChildren(...(rows.length ? rows : [el("p", "empty", "No repositories.")]));
+  $("#repo-filter-count").textContent = query ? `${repos.length} / ${total}` : "";
+  $("#repo-list").replaceChildren(...(rows.length ? rows : [el("p", "empty", query ? `No repository matches “${query}”.` : "No repositories.")]));
 }
 
 // 12x12 stroke icons for the publish states: done, failed, skipped, running, waiting.
@@ -733,6 +771,44 @@ function evaluationNote(evaluation) {
   return null;
 }
 
+// The jobsets of one folded line, each a link to its evaluation; hovering one lights up its card.
+function jobsetNames(rows, detail = () => "") {
+  const names = el("span", "jobset-names");
+  rows.forEach((row, index) => {
+    if (index) names.append(", ");
+    const name = jobsetInfo(row.project_id, row.jobset, link(`#eval/${row.id}`, "jobset-name", row.jobset || "jobset"));
+    name.dataset.eval = row.id;
+    names.append(name);
+    const more = detail(row);
+    if (more) names.append(el("span", "muted", ` ${more}`));
+  });
+  return names;
+}
+
+function evaluatingLine(rows) {
+  const row = el("div", "jobset-head");
+  const word = el("span", "working", "evaluating");
+  word.style.setProperty("--phase", `-${Date.now() % 1400}ms`);
+  const note = el("span", "eval-note");
+  note.append(word);
+  row.append(note, jobsetNames(rows, evaluation =>
+    evaluation.attrs_total ? `${evaluation.attrs_done || 0}/${evaluation.attrs_total}` : ""));
+  return row;
+}
+
+function supersededLine(rows) {
+  const row = el("div", "jobset-head");
+  const newer = [...new Set(rows.map(evaluation => evaluation.superseded_by))].map(evaluationById);
+  const commits = new Set(newer.map(evaluation => evaluation?.commit));
+  const note = el("span", "eval-note");
+  if (commits.size === 1 && newer[0]?.commit) {
+    note.append("superseded by ", commitLink(newer[0].commit, newer[0].repo_url));
+    note.dataset.peek = rows[0].superseded_by;
+  } else note.append("superseded by newer pushes");
+  row.append(note, jobsetNames(rows));
+  return row;
+}
+
 function matrix(evaluation, target, filter, match) {
   const grid = el("div", "matrix");
   grid.setAttribute("role", "group");
@@ -763,6 +839,9 @@ function countLink(group, state, ...content) {
 function openOnClick(card, group) {
   if (group.evaluations?.some(row => row.id === view.evalId)) return card;
   card.classList.add("clickable");
+  card.addEventListener("keydown", event => {
+    if (event.target === card && event.key === "Enter") location.hash = `#eval/${group.id}`;
+  });
   card.addEventListener("click", event => {
     if (event.defaultPrevented || getSelection()?.toString()) return;
     if (event.target.closest("a, button, input, select, textarea, label, [data-forge], [data-info], [data-build], [data-run]")) return;
@@ -772,7 +851,15 @@ function openOnClick(card, group) {
 }
 
 function groupCard(group, effects, {target, filter} = {}) {
-  return openOnClick(buildCard(group, effects, {target, filter}), group);
+  const card = openOnClick(buildCard(group, effects, {target, filter}), group);
+  card.dataset.key = group.key || group.id;
+  // j/k focus the card itself; Tab stops once per card, on its selected or first square.
+  card.tabIndex = -1;
+  const cells = [...card.querySelectorAll(".matrix .cell")];
+  for (const cell of cells) cell.tabIndex = -1;
+  const entry = cells.find(cell => cell.classList.contains("selected")) || cells[0];
+  if (entry) entry.tabIndex = 0;
+  return card;
 }
 
 function buildCard(group, effects, {target, filter} = {}) {
@@ -802,7 +889,25 @@ function buildCard(group, effects, {target, filter} = {}) {
   // Jobsets are named in the body, above their squares, not next to the branch in the header.
   const multiple = group.evaluations.length > 1;
   let lastRow = null;
+  // Jobsets without builds that are still evaluating, or that a newer push replaced, say
+  // the same thing each: fold them into one line instead of one line per jobset.
+  const folded = new Set();
+  if (multiple) {
+    const quiet = evaluation => !evaluation.jobs.length && !(evaluation.error && !evaluation.superseded_by);
+    const evaluating = group.evaluations.filter(row => quiet(row) && !row.superseded_by && (row.status === "pending" || row.status === "running"));
+    const replaced = group.evaluations.filter(row => quiet(row) && row.superseded_by);
+    for (const rows of [evaluating, replaced]) {
+      if (rows.length > 1) rows.forEach(row => folded.add(row.id));
+    }
+    if (folded.has(evaluating[0]?.id)) {
+      lastRow = evaluatingLine(evaluating);
+      const section = el("div", "jobset folded");
+      section.append(lastRow);
+      card.append(section);
+    }
+  }
   for (const evaluation of group.evaluations) {
+    if (folded.has(evaluation.id)) continue;
     const section = el("div", "jobset");
     section.dataset.eval = evaluation.id;
     // A newer push replaced this jobset's evaluation: grey it out.
@@ -830,6 +935,13 @@ function buildCard(group, effects, {target, filter} = {}) {
       if (match && !evaluation.jobs.some(match)) section.append(el("span", "eval-note", "no matching jobs"));
       else section.append(matrix(evaluation, target, filter, match));
     }
+    card.append(section);
+  }
+  const replaced = group.evaluations.filter(row => folded.has(row.id) && row.superseded_by);
+  if (replaced.length) {
+    lastRow = supersededLine(replaced);
+    const section = el("div", "jobset folded superseded");
+    section.append(lastRow);
     card.append(section);
   }
 
@@ -1517,8 +1629,8 @@ function renderDetail() {
   if (view.detail?.id === view.evalId && !view.data.evaluations.some(row => row.id === view.evalId)) loadDetail(view.evalId);
   const filter = view.evalFilter;
   const effects = view.detail?.id === view.evalId ? view.detail.effects : view.data.effects || {};
-  $("#evals-title").replaceChildren("Evaluation ", el("span", "muted", "· "), commitLink(group.commit, group.repo_url), el("span", "muted", " · "),
-    withLogo(link(`#repo/${group.project_id}`, "title-repo", group.project), group.project, group.repo_url));
+  // The card below names the repository and the commit: the title does not repeat them.
+  $("#evals-title").replaceChildren("Evaluation");
   const target = currentTarget();
   const card = groupCard(group, effects, {target, filter});
 
@@ -1935,7 +2047,26 @@ function renderEffects() {
     right.append(commitLink(run.commit, repository), el("span", "eval-meta", ago(run.updated_at)));
     head.append(left, right);
     const list = el("div", "effect-list");
-    list.append(...run.effects.map(effect => effectRow(run, effect)));
+    // Only failed and running effects, and any with an open log, need a row each; the
+    // others (succeeded, skipped, still waiting) fold into one line.
+    const quiet = effect => ["success", "skipped", "dry_run", "pending"].includes(effect.state) && !effectLogs.get(`${run.commit}/${effect.name}`)?.open;
+    const folded = run.effects.filter(quiet);
+    const open = view.effectsOpen.has(run.commit) || folded.length < 3;
+    list.append(...run.effects.filter(effect => open || !quiet(effect)).map(effect => effectRow(run, effect)));
+    if (folded.length >= 3) {
+      const toggle = el("button", "effect-fold");
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(open));
+      const states = {};
+      for (const effect of folded) states[effect.state] = (states[effect.state] || 0) + 1;
+      const summary = Object.entries(states).map(([state, count]) => `${count} ${EFFECT_LABEL[state] || state}`).join(" · ");
+      toggle.append(open ? "show fewer" : `${summary}: ${folded.map(effect => effect.name).join(", ")}`);
+      toggle.addEventListener("click", () => {
+        if (!view.effectsOpen.delete(run.commit)) view.effectsOpen.add(run.commit);
+        renderEffects();
+      });
+      list.append(toggle);
+    }
     card.append(head, list);
     return card;
   });
@@ -1956,6 +2087,8 @@ function markNav() {
   const current = currentPage();
   const changed = document.body.dataset.page !== current;
   document.body.dataset.page = current;
+  // The view inside the page: "eval" and "jobs" pages leave the lifetime totals out.
+  document.body.dataset.view = location.hash.slice(1).split("/")[0];
   if (changed && view.data) {
     if (current === "effects") renderEffects();
     else if (current === "repos") renderRepos(view.data.repos);
@@ -2006,6 +2139,7 @@ function renderLoading() {
   markNav();
   const what = view.evalId ? `evaluation ${view.evalId.slice(0, 8)}…`
     : view.jobsFilter ? "jobs" : view.repo ? "this repository's evaluations" : "the latest evaluations";
+  if (view.signedOut) return;
   if (page === "evals") {
     $("#evals").replaceChildren(loadingNote(`Loading ${what} from Circus…`), ...[0, 1, 2].map(() => el("div", "eval skeleton")));
   }
@@ -2028,10 +2162,18 @@ function render() {
     return;
   }
   const active = document.activeElement;
+  const focused = focusKey(active);
   const typing = active?.dataset?.cardFilter
     ? {key: active.dataset.cardFilter, start: active.selectionStart, end: active.selectionEnd}
     : null;
   guarded(renderPage);
+  // A live update rebuilt (or re-inserted) the focused square or card: focus it again.
+  if (focused && document.activeElement !== active) {
+    // Quietly: no hover card pops up again for a square the viewer already looked at.
+    view.refocusing = true;
+    document.querySelector(focused)?.focus({preventScroll: true});
+    view.refocusing = false;
+  }
   if (typing) {
     const input = [...document.querySelectorAll("input[data-card-filter]")].find(node => node.dataset.cardFilter === typing.key);
     if (input) {
@@ -2249,6 +2391,24 @@ function appendLines(lines, label = null, status = false) {
   }
 }
 
+// Store hashes are long and say little: show "/nix/store/…-name". The hash stays in the
+// text (hidden, not removed), so copying a line still copies the whole path.
+const STORE_HASH = /(\/nix\/store\/[0-9a-z]{32})(?=-)/g;
+
+function storePaths(text) {
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(STORE_HASH)) {
+    parts.push(text.slice(last, match.index));
+    const hash = el("span", "store-hash", match[1]);
+    hash.title = match[1];
+    parts.push(hash);
+    last = match.index + match[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts.filter(part => part !== "");
+}
+
 function flushLines() {
   flushQueued = false;
   if (!pendingLines.length) return;
@@ -2260,12 +2420,18 @@ function flushLines() {
   const fragment = document.createDocumentFragment();
   for (const {lines, label, status} of batch) {
     for (const text of lines.slice(-MAX_LOG_LINES)) {
-      if (label) {
-        const prefix = el("span", "log-prefix", label);
+      // Several builds in one log: name the build once when the lines switch to it,
+      // not in front of every line, so the lines keep the narrow pane's width.
+      if (label && label !== view.log.label) {
+        view.log.label = label;
+        const prefix = el("span", "log-prefix", `▸ ${label}`);
         prefix.style.color = `hsl(${prefixHue(label)} 60% 68%)`;
-        fragment.append(prefix, " ");
+        fragment.append(prefix, "\n");
+        view.log.lines++;
       }
-      fragment.append(el("span", status ? "l-status" : lineClass(text), text), "\n");
+      const line = el("span", status ? "l-status" : lineClass(text));
+      line.append(...storePaths(text));
+      fragment.append(line, "\n");
       view.log.lines++;
     }
   }
@@ -2304,6 +2470,7 @@ function resetLog(withCursor) {
   for (const stream of view.log.all?.streams.values() || []) stream.close();
   view.log.all = null;
   view.log.lines = 0;
+  view.log.label = null;
   logBody.replaceChildren();
   if (withCursor) logBody.append(el("span", "cursor", "▌"));
 }
@@ -2339,6 +2506,8 @@ async function openLog(job) {
     return;
   }
   const id = job.id;
+  // The board already knows this build has no log: go straight to the producer's.
+  if (job.log === false) return offerProducerLog(job);
   try {
     const response = await fetch(`/builds/${id}/log`, {cache: "no-store"});
     if (view.log.id !== id) return;
@@ -2635,8 +2804,9 @@ async function pumpAll(all) {
       let lines;
       let status = false;
       try {
-        const response = await fetch(`/builds/${job.id}/log`, {cache: "no-store"});
-        const text = response.ok ? await response.text() : "";
+        // The board already knows when a build has no log: no request for those.
+        const response = job.log === false ? null : await fetch(`/builds/${job.id}/log`, {cache: "no-store"});
+        const text = response?.ok ? await response.text() : "";
         lines = text.trim() ? text.replace(/\n$/, "").split("\n").slice(-ALL_TAIL) : ["no log: the output came from the cache"];
         status = !text.trim();
       } catch {
@@ -3420,7 +3590,7 @@ function setPeek(id) {
   view.peek = id;
   for (const card of document.querySelectorAll(".eval.peek")) card.classList.remove("peek", "pulse");
   if (!id) return;
-  for (const section of document.querySelectorAll(`.jobset[data-eval="${CSS.escape(id)}"]`)) {
+  for (const section of document.querySelectorAll(`.eval [data-eval="${CSS.escape(id)}"]`)) {
     // Pulse once on hover; a live refresh rebuilding the card keeps it lit without pulsing again.
     section.closest(".eval")?.classList.add("peek", "pulse");
   }
@@ -3484,6 +3654,7 @@ tip.addEventListener("pointerleave", () => {
   hideSoon();
 });
 document.addEventListener("focusin", event => {
+  if (view.refocusing) return;
   if (view.tipPinned && !tip.contains(event.target)) return;
   if (tip.contains(event.target)) {
     clearTimeout(hideTimer);
@@ -3515,15 +3686,24 @@ function setLive(state, text) {
 
 function accept(data) {
   view.data = data;
+  view.signedOut = false;
+  delete document.body.dataset.signedOut;
   notice.textContent = "";
   setLive("live", "live");
   render();
 }
 
+// Signed out: one sign-in panel instead of skeletons that look like they are still loading.
 function signIn() {
-  const anchor = link("/login", null, "Sign in to Circus");
-  notice.replaceChildren(anchor, " to see the builds.");
+  view.signedOut = true;
+  document.body.dataset.signedOut = "";
+  notice.textContent = "";
   setLive("error", "signed out");
+  const panel = el("div", "signin");
+  const anchor = link("/login", "signin-button", "Sign in to Circus");
+  panel.append(el("p", null, "Sign in to see the builds, workers and publishing runs."), anchor);
+  $("#evals").replaceChildren(panel);
+  for (const list of ["#worker-list", "#effect-list", "#repo-list"]) $(list).replaceChildren(panel.cloneNode(true));
 }
 
 async function poll() {
@@ -3599,6 +3779,148 @@ if (matchMedia("(max-width: 760px)").matches) {
   logSection.dataset.open = "false";
   $("#log-toggle").setAttribute("aria-expanded", "false");
 }
+/* ---------- keyboard ---------- */
+
+// A selector that finds the focused square, job or card again after a re-render.
+function focusKey(node) {
+  if (!node || node === document.body) return null;
+  if (node.matches(".matrix .cell[data-build]")) return `.matrix .cell[data-build="${CSS.escape(node.dataset.build)}"]`;
+  if (node.matches(".job-name[data-job]")) return `.job-name[data-job="${CSS.escape(node.dataset.job)}"]`;
+  if (node.matches(".eval[data-key]")) return `.eval[data-key="${CSS.escape(node.dataset.key)}"]`;
+  return null;
+}
+
+function focusCell(from, to) {
+  if (!to) return;
+  from.tabIndex = -1;
+  to.tabIndex = 0;
+  to.focus();
+  to.scrollIntoView({block: "nearest"});
+}
+
+// Arrow keys move between the squares of a card: left and right in order, up and down
+// to the nearest square of the row above or below; Home and End to the first and last.
+function moveInCard(cell, key) {
+  const cells = [...cell.closest(".eval").querySelectorAll(".matrix .cell")];
+  const index = cells.indexOf(cell);
+  if (key === "ArrowLeft") return cells[index - 1];
+  if (key === "ArrowRight") return cells[index + 1];
+  if (key === "Home") return cells[0];
+  if (key === "End") return cells.at(-1);
+  const here = cell.getBoundingClientRect();
+  const down = key === "ArrowDown";
+  const rows = cells.map(node => ({node, box: node.getBoundingClientRect()}))
+    .filter(({box}) => down ? box.top > here.top + 2 : box.top < here.top - 2);
+  if (!rows.length) return null;
+  const top = down ? Math.min(...rows.map(({box}) => box.top)) : Math.max(...rows.map(({box}) => box.top));
+  const centre = here.left + here.width / 2;
+  return rows.filter(({box}) => Math.abs(box.top - top) < 2)
+    .sort((a, b) => Math.abs(a.box.left + a.box.width / 2 - centre) - Math.abs(b.box.left + b.box.width / 2 - centre))[0]?.node;
+}
+
+// j and k step through what the page lists: the evaluation cards, or on an evaluation's
+// page and the jobs pages the job rows. Enter opens the card or tails the job's log.
+function listItems() {
+  if (currentPage() !== "evals") return [];
+  const selector = view.evalId || view.jobsFilter ? "#evals .job-row .job-name" : "#evals .eval[data-key]";
+  return [...document.querySelectorAll(selector)].filter(node => node.getClientRects().length);
+}
+
+function stepList(delta) {
+  const items = listItems();
+  if (!items.length) return;
+  const active = document.activeElement;
+  let index = items.findIndex(item => item === active || item.contains(active) || active?.closest?.(".job-row")?.contains(item));
+  if (index < 0) {
+    // Nothing focused yet: start at the first item on screen.
+    const first = items.findIndex(item => item.getBoundingClientRect().bottom > $(".top").offsetHeight);
+    index = delta > 0 ? Math.max(0, first) - 1 : Math.max(0, first) + 1;
+  }
+  const next = items[Math.min(items.length - 1, Math.max(0, index + delta))];
+  next.focus({preventScroll: true});
+  next.scrollIntoView({block: "nearest", behavior: calm.matches ? "auto" : "smooth"});
+}
+
+// f: the first failed build on the page, with its log.
+function firstFailure() {
+  const failed = document.querySelector("#evals .matrix .cell.s-fail:not(.dim), #evals .job-row .pill[data-state=\"fail\"]");
+  const target = failed?.matches(".cell") ? failed : failed?.closest(".job-row")?.querySelector(".job-name");
+  if (!target) return toast("No failed build on this page", "info");
+  if (target.matches(".cell")) {
+    const current = target.closest(".eval")?.querySelector('.matrix .cell[tabindex="0"]');
+    if (current) current.tabIndex = -1;
+    target.tabIndex = 0;
+  }
+  target.focus({preventScroll: true});
+  target.scrollIntoView({block: "center", behavior: calm.matches ? "auto" : "smooth"});
+  tail(target.dataset.build || target.dataset.job);
+}
+
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  if (target.matches?.(".matrix .cell") && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+    event.preventDefault();
+    focusCell(target, moveInCard(target, event.key));
+    return;
+  }
+  if (target.closest?.("input, textarea, select, [contenteditable], dialog, .scope-menu, .filter-menu")) return;
+  if (event.key === "j" || event.key === "k") {
+    event.preventDefault();
+    stepList(event.key === "j" ? 1 : -1);
+  } else if (event.key === "f") {
+    event.preventDefault();
+    firstFailure();
+  }
+});
+
+/* ---------- resizable log column ---------- */
+
+{
+  const side = $(".side");
+  const handle = $(".side-resize");
+  const wide = matchMedia("(min-width: 761px)");
+  // The evaluations keep their 640px basis next to the log, or the columns would wrap.
+  const room = () => $(".layout").clientWidth - 640 - 24;
+  const clamp = width => Math.round(Math.min(Math.max(width, 320), room()));
+  const apply = width => {
+    const fits = wide.matches && room() >= 320;
+    handle.hidden = !fits;
+    if (width && fits) side.style.flexBasis = `${clamp(width)}px`;
+    else side.style.removeProperty("flex-basis");
+    requestAnimationFrame(fitLog);
+  };
+  const save = width => { try { if (width) localStorage.setItem("log-width", String(width)); else localStorage.removeItem("log-width"); } catch { /* private mode */ } };
+  const saved = () => { try { return Number(localStorage.getItem("log-width")) || 0; } catch { return 0; } };
+  apply(saved());
+  // Measure again whenever the columns' space changes (window resize, the page shown).
+  new ResizeObserver(() => apply(saved())).observe($(".layout"));
+  handle.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("dragging");
+    const right = side.getBoundingClientRect().right;
+    const move = moved => apply(right - moved.clientX);
+    const up = () => {
+      handle.classList.remove("dragging");
+      handle.removeEventListener("pointermove", move);
+      save(Math.round(side.getBoundingClientRect().width));
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up, {once: true});
+    handle.addEventListener("pointercancel", up, {once: true});
+  });
+  handle.addEventListener("dblclick", () => { save(0); apply(0); });
+  handle.addEventListener("keydown", event => {
+    const step = {ArrowLeft: 32, ArrowRight: -32}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const width = clamp(side.getBoundingClientRect().width + step);
+    apply(width);
+    save(width);
+  });
+}
+
 /* ---------- search palette ---------- */
 
 const paletteDialog = $("#palette");
@@ -3854,8 +4176,17 @@ document.addEventListener("keydown", event => {
 }
 
 const sortSelect = $("#repo-sort");
-try { sortSelect.value = localStorage.getItem("repo-sort") || "name"; } catch { sortSelect.value = "name"; }
-if (!sortSelect.value) sortSelect.value = "name";
+// Failing repositories first unless another order was picked once.
+try { sortSelect.value = localStorage.getItem("repo-sort") || "failing"; } catch { sortSelect.value = "failing"; }
+if (!sortSelect.value) sortSelect.value = "failing";
+$("#repo-filter").addEventListener("input", () => { if (view.data) renderRepos(view.data.repos); });
+$("#repo-filter").addEventListener("keydown", event => {
+  if (event.key === "Escape" && event.target.value) {
+    event.stopPropagation();
+    event.target.value = "";
+    if (view.data) renderRepos(view.data.repos);
+  }
+});
 sortSelect.addEventListener("change", () => {
   try { localStorage.setItem("repo-sort", sortSelect.value); } catch { /* private mode */ }
   if (view.data) renderRepos(view.data.repos);
