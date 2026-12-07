@@ -13,6 +13,12 @@ child process (no builder) and has used no CPU and done no I/O, and whose
 session has not either, since the run that first saw it so, is stale once that
 has lasted the given time: the session and its worker are killed. Everything
 else is left alone. Run it as root, from a timer.
+
+A child that still runs the worker's own command line is a fork that never
+exec'd its builder, not a build: on 2026-12-07 such a fork hung on a futex on
+rofl-16 for seven hours while its parent waited on the build's pty. Those
+children do not count as builders; they are watched with the worker and
+killed with it (they share its lock).
 """
 
 import argparse
@@ -80,6 +86,13 @@ def children(proc, pid):
     return found
 
 
+def stuck_forks(proc, pid):
+    """Children of PID, or None when one of them is a real builder (not a copy of PID)."""
+    own = cmdline(proc, pid)
+    found = children(proc, pid)
+    return found if all(cmdline(proc, child) == own for child in found) else None
+
+
 def held_locks(proc):
     """pid -> inodes of the write locks it holds (blocked waiters left out)."""
     held = {}
@@ -124,31 +137,33 @@ def sessions(proc, users):
 
 
 def scan(proc, users, state, now, stale_after):
-    """Update STATE in place; return [(worker, session, locks, idle seconds)] to end."""
+    """Update STATE in place; return [(worker, session, locks, idle seconds, forks)] to end."""
     held = held_locks(proc)
     seen = {}
     stale = []
     for worker, session in sessions(proc, users):
         locks = store_locks(proc, worker, held.get(worker, set()))
-        if not locks or children(proc, worker):
+        forks = stuck_forks(proc, worker)
+        if not locks or forks is None:
             continue
         key = f"{worker}:{start_time(proc, worker)}"
-        marks = [activity(proc, worker), activity(proc, session)]
+        marks = [activity(proc, worker), activity(proc, session), *(activity(proc, fork) for fork in forks)]
         if None in marks:
             continue
         previous = state.get(key)
         since = previous["since"] if previous and previous["marks"] == marks else now
         seen[key] = {"marks": marks, "since": since}
         if now - since >= stale_after:
-            stale.append((worker, session, locks, now - since))
+            stale.append((worker, session, locks, now - since, forks))
     state.clear()
     state.update(seen)
     return stale
 
 
-def end(worker, session):
+def end(worker, session, forks=()):
     # The session first: circus-agent sees its build fail instead of waiting on it.
-    for pid, sig in ((session, signal.SIGTERM), (worker, signal.SIGKILL)):
+    # Forks inherit the worker's lock, so they go too.
+    for pid, sig in ((session, signal.SIGTERM), *((fork, signal.SIGKILL) for fork in forks), (worker, signal.SIGKILL)):
         try:
             os.kill(pid, sig)
         except ProcessLookupError:
@@ -176,13 +191,13 @@ def main(argv=None):
     except (OSError, ValueError):
         state = {}
 
-    for worker, session, locks, idle in scan(args.proc, users, state, time(), args.stale_minutes * 60):
+    for worker, session, locks, idle, forks in scan(args.proc, users, state, time(), args.stale_minutes * 60):
         LOG.warning(
             "%s nix-daemon session %d (worker %d): no progress for %dm while holding %s",
             "would end" if args.dry_run else "ending", session, worker, idle // 60, ", ".join(locks),
         )
         if not args.dry_run:
-            end(worker, session)
+            end(worker, session, forks)
 
     tmp = args.state_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(state))

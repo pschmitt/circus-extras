@@ -62,8 +62,8 @@ class ScanTest(TestCase):
         state = {}
         self.assertEqual(self.run_at(state, 1000), [])
         self.assertEqual(self.run_at(state, 1600), [])
-        [(worker, session, locks, idle)] = self.run_at(state, 1900)
-        self.assertEqual((worker, session, idle), (20, 10, 900))
+        [(worker, session, locks, idle, forks)] = self.run_at(state, 1900)
+        self.assertEqual((worker, session, idle, forks), (20, 10, 900, []))
         self.assertTrue(locks[0].endswith("abc-builder.pl.lock"))
 
     def test_progress_restarts_the_clock(self):
@@ -81,6 +81,24 @@ class ScanTest(TestCase):
         state = {}
         self.run_at(state, 0)
         self.assertEqual(self.run_at(state, 5000), [])
+
+    def test_a_fork_that_never_ran_its_builder_does_not_count_as_one(self):
+        self.proc.session(20, 10, children=(30,))
+        self.proc.process(30, ["nix-daemon", "10"])
+        self.proc.hold(20, "abc-out")
+        state = {}
+        self.run_at(state, 0)
+        [(worker, session, _, _, forks)] = self.run_at(state, 900)
+        self.assertEqual((worker, session, forks), (20, 10, [30]))
+
+    def test_a_moving_fork_restarts_the_clock(self):
+        self.proc.session(20, 10, children=(30,))
+        self.proc.process(30, ["nix-daemon", "10"])
+        self.proc.hold(20, "abc-out")
+        state = {}
+        self.run_at(state, 0)
+        (self.proc.root / "30" / "io").write_text("rchar: 5\nwchar: 0\n")
+        self.assertEqual(self.run_at(state, 900), [])
 
     def test_without_a_store_lock_nothing_happens(self):
         self.proc.session(20, 10)
