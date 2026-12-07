@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from threading import Thread
 from time import monotonic, sleep
@@ -98,13 +99,14 @@ def cache_log(drv_path, caches, opener=None):
             continue
     return None
 BUMP_ROUTE = re.compile(rf"/board/(builds|evaluations)/({ID})/bump")
+FORCE_ROUTE = re.compile(rf"/board/evaluations/({ID})/force")
 BOARD_JOBS = re.compile(r"/board/jobs/(run|queued|fail|ok)")
 EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za-z0-9_.+-]{0,120})/log")
 EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
 BADGE = re.compile(r"/badge/([A-Za-z0-9._-]{1,100}?)(\.svg)?")
-EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip|bump))?")
+EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip|bump|force))?")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
 SESSION_COOKIES = ("circus_user_session", "circus_session")
 STREAM_INTERVAL = 3
@@ -273,7 +275,8 @@ class Handler(BaseHTTPRequestHandler):
                 # workers beyond their cap for these.
                 self.json({"builds": BOOSTS.active()})
             elif path == "/board/me":
-                self.json({"can_bump": self.can_bump()})
+                bump = self.can_bump()
+                self.json({"can_bump": bump, "can_force": bump and getattr(self.options, "force_database", None) is not None})
             elif path == "/board/stream":
                 self.board_stream()
             elif path == "/board/older":
@@ -332,9 +335,9 @@ class Handler(BaseHTTPRequestHandler):
             elif (match := BUILD_LINK.fullmatch(path)):
                 self.redirect("/#build/" + match[1])
             elif (match := EVALUATION_LINK.fullmatch(path)):
-                # The server never bumps on a GET: /bump opens the dashboard, whose
-                # script bumps once for a signed-in user allowed to (same-origin POST).
-                suffix = {None: "", "bump": "/queued/bump"}.get(match[2], f"/{match[2]}")
+                # The server never bumps or forces on a GET: /bump and /force open the
+                # dashboard, whose script acts for a signed-in user allowed to (same-origin POST).
+                suffix = {None: "", "bump": "/queued/bump", "force": "/queued/force"}.get(match[2], f"/{match[2]}")
                 self.redirect("/#eval/" + match[1] + suffix)
             elif getattr(self.options, "public_badges", False) and (match := BADGE.fullmatch(path)):
                 self.badge(*match.groups())
@@ -363,7 +366,11 @@ class Handler(BaseHTTPRequestHandler):
             raise
 
     def do_POST(self):
-        match = BUMP_ROUTE.fullmatch(urlsplit(self.path).path)
+        path = urlsplit(self.path).path
+        if (force := FORCE_ROUTE.fullmatch(path)) and not self.options.adapter_only:
+            self.force(force[1])
+            return
+        match = BUMP_ROUTE.fullmatch(path)
         if match is None or self.options.adapter_only:
             self.send_error(404)
             return
@@ -385,6 +392,35 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(status)
         except (URLError, OSError, ValueError, KeyError):
             self.send_error(502, "Circus is unavailable")
+
+    def force(self, evaluation):
+        """Let one pull request commit onto the ARM and KVM runners ("Build anyway")."""
+        if getattr(self.options, "force_database", None) is None:
+            self.send_error(404)
+            return
+        if self.headers.get("X-Circus-Extras") != "force" or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            self.send_error(403)
+            return
+        try:
+            if not self.can_bump():
+                self.send_error(403, "Your Circus account may not force builds")
+                return
+            result = subprocess.run(
+                [self.options.psql, "-X", "--no-password", "--quiet", "--tuples-only", "--no-align",
+                 "--set", "ON_ERROR_STOP=1", "--dbname", self.options.force_database,
+                 "--set", f"evaluation={evaluation}"],
+                input="SELECT circus_extras_scheduler.force_pull_request(:'evaluation');",
+                text=True, capture_output=True, check=True, timeout=15,
+            )
+            forced = int(result.stdout.strip() or 0)
+            self.log_message("forced evaluation %s: %d queued builds released", evaluation, forced)
+            self.json({"forced": forced})
+        except HTTPError as error:
+            status = error.code if error.code in {401, 403, 404} else 502
+            error.close()
+            self.send_error(status)
+        except (URLError, OSError, ValueError, subprocess.SubprocessError):
+            self.send_error(502, "Could not reach the worker policy")
 
     def board_data(self, history=True):
         data = self.board.snapshot(self.dashboard_cookie(), history=history)
@@ -733,6 +769,9 @@ def main():
     parser.add_argument("--effects-directory", help="Directory with public publishing-effect summaries")
     parser.add_argument("--user-sessions", action="store_true", help="Use Circus browser sessions for the dashboard")
     parser.add_argument("--bump-key-file", help="Circus key with the bump-to-front role; lets permitted users bump builds")
+    parser.add_argument("--force-database",
+                        help="Local database with the worker policy: lets users who may bump force a pull request's held builds")
+    parser.add_argument("--psql", default="psql", help="psql for --force-database")
     parser.add_argument("--public-badges", action="store_true",
                         help="Serve /badge/<repository>.svg to anyone, read with the API key")
     parser.add_argument("--github-token-file", type=Path,
@@ -757,6 +796,8 @@ def main():
         parser.error("--stock-arm-state-file requires the autoscaler and replaces --qemu-overflow")
     if options.bump_key_file and not options.user_sessions:
         parser.error("--bump-key-file requires --user-sessions to tell who may bump")
+    if options.force_database and not options.bump_key_file:
+        parser.error("--force-database requires --bump-key-file: only users who may bump may force")
     if options.native_worker_key_file and not options.autoscaler_key_file:
         parser.error("--native-worker-key-file requires the autoscaler worker inventory")
     # The dashboard answers at once while Circus restarts; its next refresh tries again.

@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from .api import Circus, skip_while_circus_down
+from .api import Circus, held, skip_while_circus_down
 from .github import GitHub as GitHubClient
 from .github_webhook import repository_slug
 
@@ -189,6 +189,16 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
     lines = [MARKER, f"### 🎪 Circus · `{commit}`", "", f"> [!{kind}]", f"> {icon} **{label}**" + (f" · {' · '.join(facts)}" if facts else "")]
     if status == "failed" and evaluation.get("error_message"):
         lines.append(f"> <sub>{cell(evaluation['error_message'])[:300]}</sub>")
+    gates = Counter(gate for gate in map(held, builds) if gate)
+    waiting = sum(gates.values())
+    if waiting:
+        runners = " and ".join(name for gate, name in (("arm", "ARM"), ("kvm", "KVM")) if gates[gate])
+        lines += [
+            ">",
+            f"> ⏸️ **{waiting} build{' is' if waiting == 1 else 's are'} held**: pull requests run on the"
+            f" {runners} runners only once approved, and this one is not yet. A maintainer can"
+            " release this commit's builds" + (f" with [▶️ Build anyway]({detail}/force)." if dashboard else " on the dashboard."),
+        ]
     lines.append("")
 
     # Until the evaluation runs, the tables would only show stale or zero counts.
@@ -230,9 +240,12 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
         lines += ["", "</details>", ""]
 
     links = [f"🔗 [**View evaluation details**]({detail})"]
-    if dashboard and counts["pending"]:
+    if dashboard and waiting:
+        # Opens the dashboard, which asks a maintainer to confirm; forcing needs that click.
+        links.append(f"▶️ [Build {waiting} held anyway]({detail}/force)")
+    if dashboard and counts["pending"] > waiting:
         # Opens the queued jobs with the bump button highlighted; bumping needs a click there.
-        links.append(f"⏫ [Bump {counts['pending']} queued to front]({detail}/bump)")
+        links.append(f"⏫ [Bump {counts['pending'] - waiting} queued to front]({detail}/bump)")
     if dashboard and failed:
         # The Circus Extras dashboard can open the evaluation filtered to its failures.
         links.append(f"[{failed} failed job{'' if failed == 1 else 's'}]({detail}/fail)")

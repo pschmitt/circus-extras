@@ -103,6 +103,22 @@ class PRCommentTests(unittest.TestCase):
         self.assertNotIn("/bump", done)
 
 
+    def test_held_pull_request_builds_are_explained_and_offer_build_anyway(self):
+        evaluation = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
+        arm = {"status": "pending", "system": "aarch64-linux",
+               "required_features": ["circus-extras-block-native-arm", "circus-extras-block-qemu-arm"]}
+        builds = [{"status": "succeeded"}, arm, dict(arm), {"status": "pending", "system": "x86_64-linux"}]
+        body = comment_body(evaluation, builds, "https://build.example.com", dashboard=True)
+        base = f"https://build.example.com/evaluation/{UUID(int=1)}"
+        self.assertIn("**2 builds are held**", body)
+        self.assertIn("ARM runners", body)
+        self.assertIn(f"▶️ [Build 2 held anyway]({base}/force)", body)
+        # Bumping cannot move held builds: the bump link counts the others only.
+        self.assertIn(f"⏫ [Bump 1 queued to front]({base}/bump)", body)
+        plain = comment_body(evaluation, builds, "https://ci.example.com")
+        self.assertIn("on the dashboard", plain)
+        self.assertNotIn("/force", plain)
+
     def test_queued_evaluation_warns_without_tables(self):
         queued = {"id": str(UUID(int=1)), "status": "pending", "commit_hash": "a" * 40}
         other = {"id": str(UUID(int=2)), "status": "completed", "commit_hash": "a" * 40}

@@ -10,6 +10,8 @@ from threading import Lock
 from time import monotonic, time
 from urllib.error import HTTPError
 
+from .api import held
+
 EVALUATIONS = 24
 HISTORY_PAGE = 24
 HISTORY = 10
@@ -80,6 +82,8 @@ def job(build):
         "warnings": warnings(build),
         # The worker that built it (none when the output came from a cache).
         "agent": build.get("agent_machine_id"),
+        # Queued until its pull request is approved: "arm" or "kvm" runners only.
+        "held": held(build),
     }
 
 
@@ -189,10 +193,11 @@ def decompress_log(body):
 
 
 def summarize(evaluation, jobs):
-    counts = {"ok": 0, "fail": 0, "run": 0, "queued": 0, "skip": 0, "warn": 0}
+    counts = {"ok": 0, "fail": 0, "run": 0, "queued": 0, "skip": 0, "warn": 0, "held": 0}
     for row in jobs:
         counts[row["state"]] += 1
         counts["warn"] += bool(row.get("warnings"))
+        counts["held"] += bool(row.get("held"))
     eval_status = evaluation["status"]
     started = [row["started"] for row in jobs if row["started"]]
     completed = [row["completed"] for row in jobs if row["completed"]]

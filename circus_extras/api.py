@@ -21,6 +21,24 @@ QUEUE_ROWS = 2000
 GATEWAY_ERRORS = {502, 503, 504}
 
 
+def held(build):
+    """Why a queued build waits for approval rather than for a worker, or None.
+
+    The worker policy (ops/arm-assignment.sql) keeps unapproved pull requests
+    off the GitHub ARM and KVM runners. Their queued builds carry a block
+    feature that no worker offers, so they stay queued until the pull request
+    is approved (an author on the allowlist) or forced for its commit.
+    """
+    if build.get("status") != "pending":
+        return None
+    features = set(build.get("required_features") or ())
+    if build.get("system") == "aarch64-linux" and "circus-extras-block-native-arm" in features:
+        return "arm"
+    if "kvm" in features and "circus-extras-block-native-kvm" in features:
+        return "kvm"
+    return None
+
+
 class CircusUnavailable(Exception):
     """Circus did not answer, even after waiting for it."""
 

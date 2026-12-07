@@ -21,6 +21,7 @@ function dependencyFailed(job) {
 }
 
 function jobLabel(job) {
+  if (job.held && job.state === "queued") return "held";
   return dependencyFailed(job) ? "dep. failed" : STATE_LABEL[job.state];
 }
 
@@ -61,6 +62,7 @@ const view = {
   evalId: null,           // evaluation detail view
   evalFilter: "all",
   evalBump: false,        // #eval/<id>/queued/bump: bump the queued builds once (a PR comment's bump link)
+  evalForce: false,       // #eval/<id>/queued/force: point at "Build anyway" (a PR comment's link); never clicks it
   jobsFilter: null,       // jobs across Circus in one state (from the totals)
   jobList: null,          // {state, total, shown, jobs: [{job, evaluation}]}
   detail: null,           // {id, evaluations, effects, at} fetched for evaluations not on the board
@@ -74,6 +76,7 @@ const view = {
   tipTarget: null,
   tipHover: false,
   canBump: false,         // the signed-in Circus user may bump builds to the front
+  canForce: false,        // ... and may release a pull request's held builds ("Build anyway")
   permissionsLoaded: false,  // canBump is known (the answer of /board/me arrived, or failed)
   bumps: new Map(),       // "kind:ids" -> {busy, text} of a bump in flight or just done
 };
@@ -516,6 +519,7 @@ function readHash() {
   view.evalId = null;
   view.evalFilter = "all";
   view.evalBump = false;
+  view.evalForce = false;
   view.jobsFilter = null;
   view.workerId = page === "workers" && ID.test(id || "") ? id : null;
   if (page === "jobs") view.jobsFilter = FILTERS.some(([key]) => key === id) ? id : "all";
@@ -527,6 +531,7 @@ function readHash() {
     view.evalId = id;
     view.evalFilter = FILTERS.some(([key]) => key === extra) ? extra : "all";
     view.evalBump = action === "bump";
+    view.evalForce = action === "force";
   }
   if (page === "build" && ID.test(id || "")) {
     view.selected = id;
@@ -550,7 +555,7 @@ function groupEvaluations(evaluations) {
   return [...groups.values()].map(group => {
     const rows = group.evaluations;
     const first = rows[0];
-    const counts = {ok: 0, fail: 0, run: 0, queued: 0, skip: 0, warn: 0};
+    const counts = {ok: 0, fail: 0, run: 0, queued: 0, skip: 0, warn: 0, held: 0};
     for (const row of rows) for (const key in counts) counts[key] += row.counts[key] || 0;
     const durations = rows.map(row => row.duration);
     return {
@@ -625,6 +630,11 @@ function successToggle() {
   return tile;
 }
 
+// Queued builds of recent pull requests that wait for approval, not for a worker.
+function heldTotal() {
+  return (view.data?.evaluations || []).reduce((sum, row) => sum + (row.counts?.held || 0), 0);
+}
+
 function renderTotals(totals) {
   const finished = totals.total - totals.running - totals.queued;
   const tiles = [
@@ -633,7 +643,7 @@ function renderTotals(totals) {
     ["Failed", fmt(totals.failed), totals.total ? `${(100 * totals.failed / totals.total).toFixed(2)}% of all builds` : "", "fail"],
     ["Running", fmt(totals.running), view.data?.workers_complete && view.data.workers?.length ? poolSummary(view.data.workers)
       : `${totals.workers_online}/${totals.workers_total} workers online`, "run"],
-    ["Queued", fmt(totals.queued), "pending now"],
+    ["Queued", fmt(totals.queued), heldTotal() ? `pending now · ${fmt(heldTotal())} held for approval` : "pending now"],
     successTile(totals, finished),
   ];
   const targets = {"Total builds": "#", Failed: "#jobs/fail", Running: "#jobs/run", Queued: "#jobs/queued", Succeeded: "#jobs/ok"};
@@ -931,7 +941,7 @@ function buildCard(group, effects, {target, filter} = {}) {
       row.append(jobsetInfo(evaluation.project_id, evaluation.jobset, link(`#eval/${evaluation.id}`, "jobset-name", evaluation.jobset || "jobset")));
       if (evaluation.jobs.length) {
         row.append(el("span", "jobset-counts",
-          `${c.ok}/${evaluation.jobs.length} ok${c.fail ? ` · ${c.fail} failed` : ""}${c.run ? ` · ${c.run} running` : ""}${c.queued ? ` · ${c.queued} queued` : ""}`));
+          `${c.ok}/${evaluation.jobs.length} ok${c.fail ? ` · ${c.fail} failed` : ""}${c.run ? ` · ${c.run} running` : ""}${c.queued ? ` · ${c.queued} queued` : ""}${c.held ? ` (${c.held} held)` : ""}`));
       }
     }
     const note = evaluationNote(evaluation);
@@ -986,6 +996,13 @@ function buildCard(group, effects, {target, filter} = {}) {
     countLink(group, "queued", `${c.queued} queued`),
     duration,
   );
+  // Held builds wait for approval, not for a worker: say so next to the counts.
+  if (c.held) {
+    const held = countLink(group, "queued", el("span", "held-icon", "⏸"), `${c.held} held`);
+    held.classList.add("held");
+    held.title = `${c.held} queued build${c.held === 1 ? "" : "s"} wait for approval: pull requests run on the ARM and KVM runners only once approved`;
+    stats.prepend(held);
+  }
   // Only when some job warned: the fixed columns above stay as they are.
   if (c.warn) {
     const warned = countLink(group, "warn", warnIcon(), String(c.warn));
@@ -1579,6 +1596,10 @@ function jobRow(job, evaluation, multiple, target, context = false) {
   const pill = el("span", "pill", jobLabel(job));
   pill.dataset.state = job.state;
   if (dependencyFailed(job)) pill.dataset.dependency = "true";
+  if (job.held && job.state === "queued") {
+    pill.dataset.held = "";
+    pill.title = `Waits for approval: pull requests run on the ${job.held.toUpperCase()} runners only once approved`;
+  }
   const name = el("button", "job-name", job.name);
   name.type = "button";
   name.dataset.job = job.id;
@@ -1659,7 +1680,8 @@ function renderDetail() {
     if (key === filter) tab.setAttribute("aria-current", "true");
     tabs.append(tab);
   }
-  const queued = group.evaluations.filter(evaluation => evaluation.counts.queued).map(evaluation => evaluation.id);
+  // Held builds cannot be bumped: no worker may take them until they are released.
+  const queued = group.evaluations.filter(evaluation => evaluation.counts.queued > (evaluation.counts.held || 0)).map(evaluation => evaluation.id);
   if (view.canBump && queued.length) {
     const button = bumpButton("evaluations", queued, "Bump queued to front", "filter bump");
     // Opened from a PR comment's bump link: bump right away, once. Drop /bump
@@ -1694,7 +1716,8 @@ function renderDetail() {
   if (!rows.length) list.append(el("p", "empty", `No ${FILTERS.find(([key]) => key === filter)[1]} jobs.`));
 
   const back = link(view.repo ? `#repo/${view.repo}` : "#", "back", "← all evaluations");
-  $("#evals").replaceChildren(back, card, tabs, list);
+  const held = heldBanner(group);
+  $("#evals").replaceChildren(...[back, card, held, tabs, list].filter(Boolean));
 }
 
 function bytes(value) {
@@ -2526,7 +2549,10 @@ async function openLog(job) {
   }
   resetLog(false);
   if (job.state === "queued") {
-    statusLines([`waiting for a ${job.system || "matching"} worker…`]);
+    statusLines(job.held
+      ? [`held: this pull request is not approved for the ${job.held.toUpperCase()} runners.`,
+        "It starts once the pull request is approved, or a maintainer releases this commit with “Build anyway” on its evaluation."]
+      : [`waiting for a ${job.system || "matching"} worker…`]);
     return;
   }
   const id = job.id;
@@ -3122,6 +3148,81 @@ for (const root of [tip, logBody]) {
   new MutationObserver(() => iconActions(root)).observe(root, {childList: true, subtree: true});
 }
 
+// Why some queued builds will not start, and (for a maintainer) the button that releases them.
+function heldBanner(group) {
+  const count = group.counts.held || 0;
+  if (!count) {
+    view.evalForce = false;
+    return null;
+  }
+  const runners = [...new Set(group.evaluations.flatMap(row => row.jobs).filter(job => job.held && job.state === "queued").map(job => job.held.toUpperCase()))].join(" and ");
+  const banner = el("div", "held-banner");
+  const text = el("p");
+  text.append(el("strong", null, `⏸ ${count} build${count === 1 ? " is" : "s are"} held`),
+    ` · pull requests run on the ${runners} runners only once approved, and this one is not: its author is not on the allowlist or it comes from a fork. `,
+    "Everything else keeps building; these wait until the pull request is approved or released for this commit.");
+  banner.append(text);
+  const target = group.evaluations.find(row => row.counts.held);
+  if (view.canForce && group.pr && target) {
+    const button = forceButton(target.id, group, count);
+    banner.append(button);
+    // Opened from a PR comment's "Build anyway" link: point at the button. Running a
+    // stranger's code needs a deliberate click, so the link never presses it.
+    if (view.evalForce) {
+      view.evalForce = false;
+      history.replaceState(null, "", location.hash.replace(/\/force$/, ""));
+      button.dataset.spotlight = "";
+      button.addEventListener("animationend", () => delete button.dataset.spotlight, {once: true});
+      requestAnimationFrame(() => button.focus({preventScroll: false}));
+    }
+  } else if (view.evalForce && view.permissionsLoaded) {
+    view.evalForce = false;
+    toast("Your Circus account may not release held builds", "failed");
+  }
+  return banner;
+}
+
+// Approve the pull request for this commit only and release its held builds onto the runners.
+function forceButton(evaluationId, group, count) {
+  const key = `force:${evaluationId}`;
+  const state = view.bumps.get(key);
+  const button = el("button", "filter bump force");
+  const arrow = el("span", "bump-arrow", "▶");
+  arrow.setAttribute("aria-hidden", "true");
+  const label = "Build anyway";
+  const text = el("span", "bump-text", state?.text || label);
+  button.append(arrow, text);
+  button.type = "button";
+  button.disabled = Boolean(state);
+  if (state) button.dataset.bump = state.tone;
+  button.title = "Run this commit's held builds on the runners. Only this commit: a new push is held again.";
+  button.addEventListener("click", async () => {
+    const commit = (group.commit || "").slice(0, 12);
+    if (!confirm(`Build pull request #${group.pr} (${commit}) on the runners?\n\nThis runs the pull request's code on our ARM and KVM runners, for this commit only. A new push is held again.`)) return;
+    const show = (message, tone) => {
+      view.bumps.set(key, {text: message, tone});
+      text.textContent = message;
+      button.dataset.bump = tone;
+      button.dataset.fresh = "";
+      button.disabled = true;
+    };
+    show("Releasing…", "busy");
+    try {
+      const response = await fetch(`/board/evaluations/${evaluationId}/force`, {method: "POST", headers: {"X-Circus-Extras": "force"}});
+      if (!response.ok) throw new Error(response.status === 403 ? "not allowed" : `HTTP ${response.status}`);
+      const released = (await response.json()).forced;
+      show(released ? `Released ${released}` : "Nothing to release", released ? "done" : "failed");
+      toast(released ? `Released ${released} held build${released === 1 ? "" : "s"} of #${group.pr} onto the runners`
+        : "Nothing was released: the evaluation is superseded, or its repository admits no pull requests", released ? "done" : "info");
+    } catch (error) {
+      show(`Release failed: ${error.message}`, "failed");
+      toast(`Release failed: ${error.message}`, "failed");
+    }
+    setTimeout(() => view.bumps.delete(key), 6000);
+  });
+  return button;
+}
+
 // Move queued builds (and the queued builds they wait for) to the front of the queue.
 function bumpButton(kind, ids, label, className) {
   const key = `${kind}:${ids.join(",")}`;
@@ -3174,7 +3275,11 @@ function bumpButton(kind, ids, label, className) {
 async function loadPermissions() {
   try {
     const response = await fetch("/board/me", {cache: "no-store"});
-    if (response.ok) view.canBump = Boolean((await response.json()).can_bump);
+    if (response.ok) {
+      const me = await response.json();
+      view.canBump = Boolean(me.can_bump);
+      view.canForce = Boolean(me.can_force);
+    }
   } catch { /* bumping stays hidden */ }
   view.permissionsLoaded = true;
   render();

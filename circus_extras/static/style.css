@@ -268,6 +268,15 @@ button.tip-warn:hover, button.tip-warn:focus-visible { background: var(--rule-so
 @keyframes bump-launch { 0% { transform: translateY(4px); opacity: 0; } 60% { transform: translateY(-3px); opacity: 1; } 100% { transform: none; } }
 @keyframes bump-shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 .filter.bump[data-spotlight] { animation: bump-spotlight 1s ease-in-out 3; }
+/* Held builds: queued for approval rather than for a worker. */
+.count.held { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
+.held-icon { font-size: .85em; }
+.pill[data-held] { color: var(--warn); border-color: rgba(245, 165, 36, .45); }
+.held-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid rgba(245, 165, 36, .35); border-radius: 8px; background: rgba(245, 165, 36, .08); color: var(--ink); font-size: 0.8125rem; }
+.held-banner p { flex: 1 1 320px; margin: 0; }
+.held-banner strong { color: var(--warn); }
+.held-banner .filter.force { margin-left: 0; border-color: rgba(245, 165, 36, .55); }
+.held-banner .filter.force:not(:disabled):hover .bump-arrow { transform: translateX(2px); }
 @keyframes bump-spotlight { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--run) 55%, transparent); } }
 @keyframes bump-text-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 .toasts { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; width: max-content; max-width: calc(100vw - 24px); }
@@ -724,8 +733,14 @@ body[data-page="effects"] .effects-panel { grid-area: auto; }
   .eval-stats { flex-wrap: wrap; justify-content: flex-start; gap: 6px 14px; }
   .chev { display: block; }
   .log[data-open="true"] .chev { transform: rotate(180deg); }
-  .log[data-open="false"] .log-body, .log[data-open="false"] .log-foot { display: none; }
-  .log-body { flex: none; height: 45vh; --log-size: 0.6562rem; font-size: var(--log-size); transition: height .2s ease; }
+  /* The dock slides open and shut like the palette sheet: the body keeps its box and
+     animates its height; visibility drops only once the close has played. */
+  .log-body { flex: none; height: 45vh; --log-size: 0.6562rem; font-size: var(--log-size);
+              transition: height .22s cubic-bezier(.2, .7, .3, 1), padding .22s cubic-bezier(.2, .7, .3, 1), opacity .18s ease-out, visibility 0s; }
+  .log-foot { transition: opacity .18s ease-out, visibility 0s; }
+  .log[data-open="false"] .log-body { height: 0; padding-block: 0; opacity: 0; visibility: hidden; transition-delay: 0s, 0s, 0s, .22s; }
+  .log[data-open="false"] .log-foot { position: absolute; opacity: 0; visibility: hidden; pointer-events: none; transition-delay: 0s, .22s; }
+  .log[data-open="true"] .log-body { animation: sheet-in .2s ease-out; }
   .log[data-size="tall"] .log-body { height: calc(100dvh - var(--tabbar) - 160px - env(safe-area-inset-bottom)); }
   .grabber { display: block; flex: none; width: 36px; height: 4px; margin: 6px auto 0; border-radius: 2px; background: #3a3d44; }
   .log { touch-action: pan-x; }
@@ -761,7 +776,7 @@ dialog.palette[open]::backdrop { animation: fade-in .18s ease-out; }
   .spinner, .skeleton { animation: none !important; }
   .s-run, .bar-run.r-run, .live .dot, .log-title .dot, .cursor, .working::after { animation: none !important; }
   .working::after { clip-path: none; }
-  .bump-arrow, .bump-text, .toast, .tip, .scope-menu, dialog.palette, dialog.palette::backdrop { animation: none !important; }
+  .bump-arrow, .bump-text, .toast, .tip, .scope-menu, dialog.palette, dialog.palette::backdrop, .log-body { animation: none !important; }
   .filter.bump[data-spotlight] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--run) 55%, transparent); }
   * { transition: none !important; }
 }

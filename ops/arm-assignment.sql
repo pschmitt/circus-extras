@@ -123,6 +123,53 @@ BEGIN
 END;
 $$;
 
+-- "Build anyway" on the dashboard: approve one evaluation's pull request for
+-- the commit it built, and reclassify that commit's queued builds in every
+-- jobset of the project. The approval names the commit, so the next push is
+-- held again. Repositories that admit no pull requests at all stay closed.
+-- Returns the number of queued builds reclassified (0: nothing to force).
+CREATE OR REPLACE FUNCTION circus_extras_scheduler.force_pull_request(forced_evaluation uuid)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  forced_repository text;
+  forced_number integer;
+  forced_commit text;
+  forced_project uuid;
+  touched integer;
+BEGIN
+  SELECT r.repository_url, e.pr_number, e.commit_hash, j.project_id
+  INTO forced_repository, forced_number, forced_commit, forced_project
+  FROM public.evaluations AS e
+  JOIN public.jobsets AS j ON j.id = e.jobset_id
+  JOIN public.projects AS p ON p.id = j.project_id
+  JOIN circus_extras_scheduler.repositories AS r ON r.repository_url = p.repository_url
+  WHERE e.id = forced_evaluation AND e.pr_number IS NOT NULL AND e.commit_hash ~ '^[0-9a-f]{40}$'
+    AND NOT e.hidden AND e.superseded_by IS NULL
+    AND (r.arm_pull_requests OR r.kvm_pull_requests);
+  IF forced_repository IS NULL THEN
+    RETURN 0;
+  END IF;
+
+  INSERT INTO circus_extras_scheduler.approved_pull_requests
+  VALUES (forced_repository, forced_number, forced_commit)
+  ON CONFLICT DO NOTHING;
+
+  -- The arm_assignment trigger runs on this no-op update.
+  UPDATE public.builds AS b SET required_features = b.required_features
+  FROM public.evaluations AS e
+  JOIN public.jobsets AS j ON j.id = e.jobset_id
+  WHERE b.evaluation_id = e.id AND j.project_id = forced_project
+    AND e.pr_number = forced_number AND e.commit_hash = forced_commit AND b.status = 'pending';
+  GET DIAGNOSTICS touched = ROW_COUNT;
+  RETURN touched;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.force_pull_request(uuid) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request(text, integer, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.reopen_pull_request(uuid, integer, text, text, timestamptz) FROM PUBLIC;

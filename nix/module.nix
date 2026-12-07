@@ -171,6 +171,19 @@ in
       '';
     };
 
+    forceDatabase = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "circus";
+      description = ''
+        Local database with the Circus Extras worker policy. Lets users who may
+        bump release a pull request's held builds onto the ARM and KVM runners
+        for its current commit ("Build anyway"). The dashboard then runs as the
+        `circus-extras` system user, which needs a peer role in that database;
+        the worker policy grants it the force function. Requires bumpKeyFile.
+      '';
+    };
+
     githubStatuses = {
       enable = lib.mkEnableOption "rotating GitHub App commit statuses";
       port = lib.mkOption {
@@ -397,14 +410,27 @@ in
       ++ lib.optional (cfg.bumpKeyFile != null) {
         assertion = cfg.userSessions;
         message = "Bumping builds from the dashboard requires userSessions to know who may bump.";
+      }
+      ++ lib.optional (cfg.forceDatabase != null) {
+        assertion = cfg.bumpKeyFile != null;
+        message = "Forcing held builds from the dashboard requires bumpKeyFile: only users who may bump may force.";
       };
-    users = lib.mkIf (webhook.enable && webhook.approvalAuthorFile != null) {
-      users.${webhookUser} = {
-        isSystemUser = true;
-        group = webhookUser;
-      };
-      groups.${webhookUser} = { };
-    };
+    users = lib.mkMerge [
+      (lib.mkIf (webhook.enable && webhook.approvalAuthorFile != null) {
+        users.${webhookUser} = {
+          isSystemUser = true;
+          group = webhookUser;
+        };
+        groups.${webhookUser} = { };
+      })
+      (lib.mkIf (cfg.enable && cfg.forceDatabase != null) {
+        users.circus-extras = {
+          isSystemUser = true;
+          group = "circus-extras";
+        };
+        groups.circus-extras = { };
+      })
+    ];
 
     systemd = {
       timers = {
@@ -641,47 +667,60 @@ in
         (lib.mkIf cfg.enable {
           circus-extras = common // {
             description = "Circus dashboard";
-            serviceConfig = serviceConfig // {
-              # The rotating GitHub App token, when there is one, gives hover cards
-              # their commit and pull request details for private repositories too.
-              SupplementaryGroups =
-                lib.optional (cfg.effectsGroup != null) cfg.effectsGroup
-                ++ lib.optional (cfg.circusLogs.group != null) cfg.circusLogs.group
-                ++ lib.optional statuses.enable statuses.tokenGroup;
-              LoadCredential = credentials ++ lib.optional (cfg.bumpKeyFile != null) "bump:${cfg.bumpKeyFile}";
-              # Repository logos survive restarts here.
-              CacheDirectory = "circus-extras";
-              CacheDirectoryMode = "0700";
-              ExecStart = command cfg.port (
-                [
-                  "--logo-cache-dir"
-                  "%C/circus-extras/logos"
-                ]
-                ++ lib.optionals (cfg.effectsDirectory != null) [
-                  "--effects-directory"
-                  cfg.effectsDirectory
-                ]
-                ++ lib.optionals statuses.enable [
-                  "--github-token-file"
-                  statuses.tokenFile
-                ]
-                ++ lib.optionals (cfg.circusLogs.group != null) [
-                  "--circus-logs-dir"
-                  cfg.circusLogs.directory
-                ]
-                # Build logs niks3 pushed with outputs built elsewhere.
-                ++ lib.optionals cache.enable [
-                  "--nix-cache-url"
-                  "http://127.0.0.1:${toString cache.port}"
-                ]
-                ++ lib.optional cfg.userSessions "--user-sessions"
-                ++ lib.optional cfg.publicBadges "--public-badges"
-                ++ lib.optionals (cfg.bumpKeyFile != null) [
-                  "--bump-key-file"
-                  "%d/bump"
-                ]
-              );
-            };
+            serviceConfig =
+              serviceConfig
+              # A static user: its peer role in the policy database may force held builds.
+              // lib.optionalAttrs (cfg.forceDatabase != null) {
+                DynamicUser = false;
+                User = "circus-extras";
+              }
+              // {
+                # The rotating GitHub App token, when there is one, gives hover cards
+                # their commit and pull request details for private repositories too.
+                SupplementaryGroups =
+                  lib.optional (cfg.effectsGroup != null) cfg.effectsGroup
+                  ++ lib.optional (cfg.circusLogs.group != null) cfg.circusLogs.group
+                  ++ lib.optional statuses.enable statuses.tokenGroup;
+                LoadCredential = credentials ++ lib.optional (cfg.bumpKeyFile != null) "bump:${cfg.bumpKeyFile}";
+                # Repository logos survive restarts here.
+                CacheDirectory = "circus-extras";
+                CacheDirectoryMode = "0700";
+                ExecStart = command cfg.port (
+                  [
+                    "--logo-cache-dir"
+                    "%C/circus-extras/logos"
+                  ]
+                  ++ lib.optionals (cfg.effectsDirectory != null) [
+                    "--effects-directory"
+                    cfg.effectsDirectory
+                  ]
+                  ++ lib.optionals statuses.enable [
+                    "--github-token-file"
+                    statuses.tokenFile
+                  ]
+                  ++ lib.optionals (cfg.circusLogs.group != null) [
+                    "--circus-logs-dir"
+                    cfg.circusLogs.directory
+                  ]
+                  # Build logs niks3 pushed with outputs built elsewhere.
+                  ++ lib.optionals cache.enable [
+                    "--nix-cache-url"
+                    "http://127.0.0.1:${toString cache.port}"
+                  ]
+                  ++ lib.optional cfg.userSessions "--user-sessions"
+                  ++ lib.optional cfg.publicBadges "--public-badges"
+                  ++ lib.optionals (cfg.bumpKeyFile != null) [
+                    "--bump-key-file"
+                    "%d/bump"
+                  ]
+                  ++ lib.optionals (cfg.forceDatabase != null) [
+                    "--force-database"
+                    cfg.forceDatabase
+                    "--psql"
+                    (lib.getExe' config.services.postgresql.package "psql")
+                  ]
+                );
+              };
           };
         })
         (lib.mkIf adapter.enable {

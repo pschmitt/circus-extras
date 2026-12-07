@@ -129,7 +129,7 @@ class BoardTests(unittest.TestCase):
         ]
         result = summarize({"status": "completed", "started_at": None, "evaluation_time": None}, jobs)
         self.assertEqual(result, {"result": "ok", "finished": True, "duration": 300,
-                                  "counts": {"ok": 2, "fail": 0, "run": 0, "queued": 0, "skip": 0, "warn": 0}})
+                                  "counts": {"ok": 2, "fail": 0, "run": 0, "queued": 0, "skip": 0, "warn": 0, "held": 0}})
         running = summarize({"status": "completed"}, [{"state": "run", "started": 1.0, "completed": None}])
         self.assertEqual((running["result"], running["finished"], running["duration"]), ("run", False, None))
 
@@ -456,3 +456,16 @@ class WarningCountTest(unittest.TestCase):
             finally:
                 board_module.LOGS_DIR = old
                 board_module.warning_counts.clear()
+
+
+class HeldTests(unittest.TestCase):
+    def test_only_pull_request_gates_count_as_held(self):
+        from circus_extras.api import held
+        arm = {"status": "pending", "system": "aarch64-linux", "required_features": ["circus-extras-block-native-arm"]}
+        self.assertEqual(held(arm), "arm")
+        self.assertIsNone(held({**arm, "status": "running"}))
+        kvm = {"status": "pending", "system": "x86_64-linux", "required_features": ["kvm", "circus-extras-block-native-kvm"]}
+        self.assertEqual(held(kvm), "kvm")
+        # Untrusted x86 builds without KVM run on the homelab agents: they are not held.
+        self.assertIsNone(held({**kvm, "required_features": ["circus-extras-block-native-kvm"]}))
+        self.assertIsNone(held({"status": "pending", "system": "aarch64-linux", "required_features": ["circus-extras-native-arm"]}))

@@ -106,7 +106,7 @@ class BumpRouteTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.circus = FakeCircus([build("0" * 8 + "-0000-0000-0000-" + "0" * 12)], role=role)
-        options = SimpleNamespace(user_sessions=True, adapter_only=False)
+        options = self.handler_options = SimpleNamespace(user_sessions=True, adapter_only=False)
         handler = partial(Handler, circus=self.circus, worker_client=self.circus, options=options,
                           bump_client=writer(self.circus, temp.name))
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -135,6 +135,47 @@ class BumpRouteTests(unittest.TestCase):
         url = self.serve("read-only")
         self.assertEqual(self.post(url, {"X-Circus-Extras": "bump"}), 403)
         self.assertEqual(self.circus.bumps, [])
+
+
+class ForceRouteTests(BumpRouteTests):
+    EVALUATION = "1" * 8 + "-0000-0000-0000-" + "0" * 12
+
+    def serve_force(self, role, database="circus"):
+        url = self.serve(role)
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        psql = Path(temp.name, "psql")
+        self.calls = Path(temp.name, "calls")
+        # A stand-in psql: records its arguments and the query, answers 3 released builds.
+        psql.write_text(f"#!/bin/sh\necho \"$@\" >> {self.calls}\ncat >> {self.calls}\necho 3\n")
+        psql.chmod(0o755)
+        self.options.force_database = database
+        self.options.psql = str(psql)
+        return url.rsplit("/board/", 1)[0] + f"/board/evaluations/{self.EVALUATION}/force"
+
+    def serve(self, role):
+        url = super().serve(role)
+        self.options = self.handler_options
+        return url
+
+    def test_force_needs_the_header_and_the_role(self):
+        url = self.serve_force("bump-to-front")
+        self.assertEqual(self.post(url, {"X-Circus-Extras": "bump"}), 403)
+        self.assertEqual(self.post(url, {"X-Circus-Extras": "force", "Sec-Fetch-Site": "cross-site"}), 403)
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(self.post(url, {"X-Circus-Extras": "force"}), 200)
+        calls = self.calls.read_text()
+        self.assertIn(f"evaluation={self.EVALUATION}", calls)
+        self.assertIn("force_pull_request(:'evaluation')", calls)
+
+    def test_read_only_users_cannot_force(self):
+        url = self.serve_force("read-only")
+        self.assertEqual(self.post(url, {"X-Circus-Extras": "force"}), 403)
+        self.assertFalse(self.calls.exists())
+
+    def test_force_is_off_without_a_database(self):
+        url = self.serve_force("bump-to-front", database=None)
+        self.assertEqual(self.post(url, {"X-Circus-Extras": "force"}), 404)
 
 
 if __name__ == "__main__":
