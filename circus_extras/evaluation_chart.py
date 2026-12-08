@@ -27,16 +27,15 @@ PARTS = (
     ("queued", "queued", "#8c959f"),
     ("held", "held", "#d4a72c"),
 )
-WIDTH = 720
-NAME_WIDTH = 150
-COUNT_WIDTH = 70
-SLOT = 140
+WIDTH = 480
+NAME_WIDTH = 120
+COUNT_WIDTH = 64
 # Text colours of GitHub's light and dark themes. Inside an <img> the SVG's
 # own prefers-color-scheme follows the OS, not GitHub's theme, so the comment
 # picks a variant with <picture>, which GitHub matches to its theme.
 THEMES = {
-    "light": {"text": "#1f2328", "dim": "#59636e"},
-    "dark": {"text": "#e6edf3", "dim": "#9198a1"},
+    "light": {"text": "#1f2328", "dim": "#59636e", "edge": "#d1d9e0"},
+    "dark": {"text": "#e6edf3", "dim": "#9198a1", "edge": "#3d444d"},
 }
 CACHE_TTL = 20
 CACHE_SIZE = 256
@@ -95,58 +94,83 @@ def bar(counts, x, y, width, height):
     return out
 
 
-def svg(totals, jobsets=(), theme="light"):
-    """The chart: a headline, the whole bar, a legend and one small bar per jobset."""
-    jobsets = sorted(jobsets) if len(jobsets) > 1 else []
-    if totals["fail"]:
-        state, colour = "failing", "#cf222e"
-    elif totals["done"] < totals["total"]:
-        state, colour = ("held" if totals["held"] and not totals["run"] else "running"), "#2f81f7"
-        if state == "held":
-            colour = "#bf8700"
-    elif totals["total"]:
-        state, colour = "passed", "#2da44e"
-    else:
-        state, colour = "no jobs", "#8c959f"
-    legend = [(key, label, hue) for key, label, hue in PARTS if totals[key] or key == "ok"]
-    height = 82 + 26 * len(jobsets) + (10 if jobsets else 0)
-    out = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" viewBox="0 0 {WIDTH} {height}"'
-        f' role="img" aria-label="{escape(alt_text(totals))}">',
-        f"<title>{escape(alt_text(totals))}</title>",
+def text_width(text):
+    """Rough width of 13px system sans, in pixels."""
+    narrow, wide = set("fijlrt.,:;!|' "), set("mwMW")
+    return sum(4 if char in narrow else 10 if char in wide else 7.4 for char in text)
+
+
+def document(width, height, label, theme, body):
+    return "\n".join([
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height}" viewBox="0 0 {width:.0f} {height}"'
+        f' role="img" aria-label="{escape(label)}">',
+        f"<title>{escape(label)}</title>",
         "<style>"
         "text{font:13px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;"
         f"fill:{THEMES[theme]['text']}}}"
         f".dim{{fill:{THEMES[theme]['dim']}}}"
         ".big{font-size:15px;font-weight:600}.num{font-weight:600;font-variant-numeric:tabular-nums}"
         ".track{fill:#8c959f;fill-opacity:.18}"
+        f".edge{{fill:none;stroke:{THEMES[theme]['edge']}}}"
         ".run{animation:pulse 1.6s ease-in-out infinite}"
         "@keyframes pulse{50%{opacity:.5}}"
         "@media (prefers-reduced-motion:reduce){.run{animation:none}}"
         "</style>",
         '<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
         '<rect width="6" height="6" fill="#d4a72c"/><rect width="3" height="6" fill="#eac54f"/></pattern></defs>',
-        f'<text class="big" x="0" y="18">{totals["done"]} <tspan class="dim">of</tspan> {totals["total"]}'
+        *body,
+        "</svg>",
+    ]).encode()
+
+
+def headline(totals):
+    if totals["fail"]:
+        return "failing", "#cf222e"
+    if totals["done"] < totals["total"]:
+        return ("held", "#bf8700") if totals["held"] and not totals["run"] else ("running", "#2f81f7")
+    if totals["total"]:
+        return "passed", "#2da44e"
+    return "no jobs", "#8c959f"
+
+
+def head_svg(totals, theme="light"):
+    """How far the builds are, and the bar of all of them."""
+    state, colour = headline(totals)
+    return document(WIDTH, 44, alt_text(totals), theme, [
+        f'<text class="big" x="0" y="17">{totals["done"]} <tspan class="dim">of</tspan> {totals["total"]}'
         f' <tspan class="dim">jobs done</tspan></text>',
-        f'<text class="big" x="{WIDTH}" y="18" text-anchor="end" style="fill:{colour}">{state}</text>',
-        *bar(totals, 0, 30, WIDTH, 14),
-    ]
-    for index, (key, label, hue) in enumerate(legend):
-        x = index * SLOT
-        dot = "url(#hatch)" if key == "held" else hue
-        out.append(f'<circle cx="{x + 5}" cy="67" r="5" fill="{dot}"/>')
-        out.append(f'<text x="{x + 16}" y="72"><tspan class="num">{totals[key]}</tspan> <tspan class="dim">{label}</tspan></text>')
-    y = 96
-    for name, counts in jobsets:
-        short = name if len(name) <= 20 else name[:19] + "…"
-        out.append(f'<text x="0" y="{y + 10}">{escape(short)}</text>')
-        out += bar(counts, NAME_WIDTH, y, WIDTH - NAME_WIDTH - COUNT_WIDTH, 10)
-        out.append(
-            f'<text class="dim num" x="{WIDTH}" y="{y + 10}" text-anchor="end">{counts["done"]}/{counts["total"]}</text>'
-        )
-        y += 26
-    out.append("</svg>")
-    return "\n".join(out).encode()
+        f'<text class="big" x="{WIDTH}" y="17" text-anchor="end" style="fill:{colour}">{state}</text>',
+        *bar(totals, 0, 28, WIDTH, 12),
+    ])
+
+
+def legend(totals):
+    """The states the legend shows: those with builds, and always succeeded."""
+    return [key for key, _, _ in PARTS if totals[key] or key == "ok"]
+
+
+def pill_svg(totals, key, theme="light"):
+    """One legend entry, as a pill of its own so the comment can link it."""
+    label = dict((part, name) for part, name, _ in PARTS)[key]
+    hue = dict((part, colour) for part, _, colour in PARTS)[key]
+    count = str(totals[key])
+    width = 30 + text_width(f"{count} {label}") + 10
+    dot = "url(#hatch)" if key == "held" else hue
+    return document(width, 24, f"{count} {label}", theme, [
+        f'<rect class="edge" x=".5" y=".5" width="{width - 1:.0f}" height="23" rx="11.5"/>',
+        f'<circle cx="15" cy="12" r="5" fill="{dot}"/>',
+        f'<text x="26" y="16.5"><tspan class="num">{count}</tspan> <tspan class="dim">{label}</tspan></text>',
+    ])
+
+
+def row_svg(name, counts, theme="light"):
+    """One jobset: its name, its bar and done/total."""
+    short = name if len(name) <= 16 else name[:15] + "…"
+    return document(WIDTH, 22, f"{name}: {alt_text(counts)}", theme, [
+        f'<text x="0" y="15">{escape(short)}</text>',
+        *bar(counts, NAME_WIDTH, 7, WIDTH - NAME_WIDTH - COUNT_WIDTH, 8),
+        f'<text class="dim num" x="{WIDTH}" y="15" text-anchor="end">{counts["done"]}/{counts["total"]}</text>',
+    ])
 
 
 class Charts:
@@ -161,11 +185,10 @@ class Charts:
         self.lock = Lock()
         self.cache = {}
 
-    def chart(self, evaluation_id, theme="light"):
-        """(SVG, finished) of the evaluation and its sibling jobsets, as in the comment."""
-        key = (evaluation_id, theme)
+    def counts(self, evaluation_id):
+        """(totals, {jobset: counts}) of the evaluation and its sibling jobsets, as in the comment."""
         with self.lock:
-            cached = self.cache.get(key)
+            cached = self.cache.get(evaluation_id)
         if cached and monotonic() - cached[0] < CACHE_TTL:
             return cached[1]
         from .pr_comments import merge_evaluations  # pr_comments imports this module
@@ -173,11 +196,24 @@ class Charts:
         rows = self.board.pull_request_evaluations(evaluation_id)
         builds = {row["id"]: self.board.raw_builds(row["id"]) for row, _ in rows}
         _, merged = merge_evaluations([row for row, _ in rows], builds)
-        totals = tally(merged)
-        named = [(name, tally(builds[row["id"]])) for row, name in rows]
-        result = svg(totals, named, theme), totals["done"] == totals["total"]
+        result = tally(merged), {name: tally(builds[row["id"]]) for row, name in rows}
         with self.lock:
             if len(self.cache) >= CACHE_SIZE:
                 self.cache.pop(next(iter(self.cache)))
-            self.cache[key] = (monotonic(), result)
+            self.cache[evaluation_id] = (monotonic(), result)
         return result
+
+    def chart(self, evaluation_id, theme="light", part="head", name=None):
+        """(SVG, finished) of one part: head, a legend pill (name: its state) or a jobset row.
+
+        Raises KeyError for a state or jobset the evaluation does not have."""
+        totals, jobsets = self.counts(evaluation_id)
+        if part == "head":
+            body = head_svg(totals, theme)
+        elif part == "pill" and name in dict((key, 1) for key, _, _ in PARTS):
+            body = pill_svg(totals, name, theme)
+        elif part == "jobset":
+            body = row_svg(name, jobsets[name], theme)
+        else:
+            raise KeyError(part)
+        return body, totals["done"] == totals["total"]

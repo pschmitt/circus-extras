@@ -9,11 +9,11 @@ from pathlib import Path
 import re
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from .api import Circus, held, skip_while_circus_down
-from .evaluation_chart import FAILED_BUILDS, alt_text, tally, version
+from .evaluation_chart import FAILED_BUILDS, PARTS, alt_text, legend, tally, version
 from .github import GitHub as GitHubClient
 from .github_webhook import repository_slug
 
@@ -140,23 +140,43 @@ def jobset_rows(jobsets, public_url):
     return lines + [""]
 
 
-def chart_image(evaluation, builds, public_url, jobsets):
-    """The dashboard's SVG chart of these builds, linked to the evaluation.
+CHART_LINKS = {"ok": "ok", "fail": "fail", "run": "run", "queued": "queued", "held": "queued"}
 
-    The version query changes with the counts, so GitHub's image proxy fetches
-    a new chart whenever the comment changes, and the comment changes only
-    when the counts do.
+
+def chart_image(evaluation, builds, public_url, jobsets):
+    """The dashboard's SVG chart of these builds, in linked parts.
+
+    GitHub strips image maps, so each part is an image of its own with its own
+    link: the bar opens the evaluation, each legend pill the evaluation's jobs
+    in that state, each jobset row that jobset's evaluation. The version query
+    changes with the counts, so GitHub's image proxy fetches new parts whenever
+    the comment changes, and the comment changes only when the counts do.
     """
     totals = tally(builds)
     named = [(row["name"], tally(row["builds"])) for row in jobsets or ()]
     evaluation_id = UUID(evaluation["id"])
-    image = f"{public_url}/badge/evaluation/{evaluation_id}.svg?v={version(totals, named)}&theme="
-    # GitHub picks the <source> that matches its own theme, not the OS's.
-    return (
-        f'<a href="{public_url}/evaluation/{evaluation_id}"><picture>'
-        f'<source media="(prefers-color-scheme: dark)" srcset="{image}dark">'
-        f'<img alt="{alt_text(totals)}" src="{image}light"></picture></a>'
-    )
+    base = f"{public_url}/badge/evaluation/{evaluation_id}.svg?v={version(totals, named)}"
+    detail = f"{public_url}/evaluation/{evaluation_id}"
+
+    def picture(href, query, alt):
+        # GitHub picks the <source> that matches its own theme, not the OS's.
+        return (
+            f'<a href="{href}"><picture><source media="(prefers-color-scheme: dark)" srcset="{base}&{query}&theme=dark">'
+            f'<img alt="{alt}" src="{base}&{query}&theme=light"></picture></a>'
+        )
+
+    lines = [picture(detail, "part=head", alt_text(totals))]
+    labels = {key: label for key, label, _ in PARTS}
+    lines.append(" ".join(
+        picture(f"{detail}/{CHART_LINKS[key]}", f"part=pill&name={key}", f"{totals[key]} {labels[key]}")
+        for key in legend(totals)
+    ))
+    if jobsets and len(jobsets) > 1:
+        for row in sorted(jobsets, key=lambda row: row["name"]):
+            alt = cell(f"{row['name']}: {alt_text(tally(row['builds']))}").replace('"', "")
+            href = f"{public_url}/evaluation/{UUID(row['evaluation']['id'])}"
+            lines.append(picture(href, f"part=jobset&name={quote(row['name'], safe='')}", alt))
+    return "<br>\n".join(lines)
 
 
 def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, chart=False):

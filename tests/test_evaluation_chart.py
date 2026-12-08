@@ -8,7 +8,7 @@ from urllib.request import urlopen
 from xml.etree import ElementTree
 
 from circus_extras.__main__ import BOARDS, CHARTS, Handler
-from circus_extras.evaluation_chart import alt_text, svg, tally, version
+from circus_extras.evaluation_chart import alt_text, head_svg, legend, pill_svg, row_svg, tally, version
 from circus_extras.pr_comments import comment_body
 
 EVALUATION = "4be3d8b9-044f-4ef1-ab71-96286bf840fc"
@@ -37,23 +37,24 @@ class TallyTests(unittest.TestCase):
 
 
 class SvgTests(unittest.TestCase):
-    def test_chart_is_valid_svg_with_jobset_rows(self):
+    def test_parts_are_valid_svg(self):
         totals = tally([build("succeeded", "a"), build("pending", "b", "aarch64-linux", HELD)])
-        body = svg(totals, [("x86_64", tally([build("succeeded", "a")])), ("<arm>", tally([build("pending", "b", "aarch64-linux", HELD)]))])
-        root = ElementTree.fromstring(body)
-        self.assertEqual(root.get("aria-label"), "1 of 2 jobs done, 1 held")
-        text = body.decode()
-        self.assertIn("&lt;arm&gt;", text)
-        self.assertIn('fill="url(#hatch)"', text)
-        self.assertIn(">held</text>", text)  # the headline state
-        self.assertNotIn("<script", text)
-        self.assertIn("fill:#1f2328", text)
-        self.assertIn(b"fill:#e6edf3", svg(totals, theme="dark"))
+        head = head_svg(totals)
+        self.assertEqual(ElementTree.fromstring(head).get("aria-label"), "1 of 2 jobs done, 1 held")
+        self.assertIn(b">held</text>", head)  # the headline state
+        self.assertIn(b'fill="url(#hatch)"', head)
+        self.assertIn(b"fill:#e6edf3", head_svg(totals, "dark"))
+        pill = pill_svg(totals, "held")
+        self.assertEqual(ElementTree.fromstring(pill).get("aria-label"), "1 held")
+        row = row_svg("<arm>", tally([build("pending", "b", "aarch64-linux", HELD)]))
+        self.assertIn(b"&lt;arm&gt;", row)
+        self.assertIn(b">0/1</text>", row)
+        for body in (head, pill, row):
+            self.assertNotIn(b"<script", body)
+        self.assertEqual(legend(totals), ["ok", "held"])
 
-    def test_single_jobset_has_no_rows(self):
-        totals = tally([build("running", "a")])
-        self.assertEqual(svg(totals, [("x86_64", totals)]).count(b"0/1"), 0)
-        self.assertIn(b'class="run"', svg(totals))
+    def test_running_builds_pulse(self):
+        self.assertIn(b'class="run"', head_svg(tally([build("running", "a")])))
 
 
 class CommentTests(unittest.TestCase):
@@ -63,9 +64,16 @@ class CommentTests(unittest.TestCase):
         jobsets = [{"name": "x86_64", "evaluation": evaluation, "builds": builds[:1]},
                    {"name": "aarch64", "evaluation": evaluation, "builds": builds[1:]}]
         body = comment_body(evaluation, builds, "https://build.example.com", True, jobsets, chart=True)
+        chart = f"https://build.example.com/badge/evaluation/{EVALUATION}.svg"
         self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}"><picture>', body)
-        self.assertRegex(body, rf'srcset="https://build.example.com/badge/evaluation/{EVALUATION}.svg\?v=[0-9a-f]{{12}}&theme=dark"')
-        self.assertIn('<img alt="1 of 2 jobs done, 1 held" src="https://build.example.com/badge/evaluation/', body)
+        self.assertRegex(body, rf'srcset="{chart}\?v=[0-9a-f]{{12}}&part=head&theme=dark"')
+        self.assertIn('<img alt="1 of 2 jobs done, 1 held" src="', body)
+        # Legend pills link to the jobs in their state; held ones to the queued list.
+        self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}/ok"><picture>', body)
+        self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}/queued"><picture>', body)
+        self.assertIn("part=pill&name=held&theme=light", body)
+        self.assertIn("part=jobset&name=aarch64&theme=light", body)
+        self.assertIn('alt="aarch64: 0 of 1 jobs done, 1 held"', body)
         self.assertNotIn("🟩", body)
         self.assertNotIn("| ✅ Succeeded", body)
         self.assertNotIn("| | Jobset |", body)
@@ -116,6 +124,15 @@ class ChartRouteTests(unittest.TestCase):
         self.assertEqual(board.calls, 1)
         with urlopen(f"{base}/badge/evaluation/{EVALUATION}.svg?theme=dark", timeout=2) as response:
             self.assertIn(b"fill:#e6edf3", response.read())
+        with urlopen(f"{base}/badge/evaluation/{EVALUATION}.svg?part=pill&name=held", timeout=2) as response:
+            self.assertIn(b'aria-label="1 held"', response.read())
+        with urlopen(f"{base}/badge/evaluation/{EVALUATION}.svg?part=jobset&name=aarch64", timeout=2) as response:
+            self.assertIn(b'aria-label="aarch64: 1 of 2 jobs done, 1 held"', response.read())
+        for query in ("part=jobset&name=nope", "part=pill&name=nope", "part=nope"):
+            with self.assertRaises(HTTPError) as caught:
+                urlopen(f"{base}/badge/evaluation/{EVALUATION}.svg?{query}", timeout=2)
+            self.assertEqual(caught.exception.code, 404)
+            caught.exception.close()
 
     def test_unknown_evaluation_and_disabled_badges_are_404(self):
         base, _ = self.serve()

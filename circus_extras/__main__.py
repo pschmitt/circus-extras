@@ -252,15 +252,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def evaluation_chart(self, evaluation_id, query):
         """A pull request evaluation's chart, public: GitHub's image proxy has no session."""
-        theme = "dark" if parse_qs(query).get("theme") == ["dark"] else "light"
+        params = parse_qs(query)
+        theme = "dark" if params.get("theme") == ["dark"] else "light"
         try:
-            body, finished = self.charts.chart(evaluation_id, theme)
+            body, finished = self.charts.chart(evaluation_id, theme, params.get("part", ["head"])[0],
+                                               params.get("name", [None])[0])
+        except KeyError:
+            self.send_error(404)  # no such part, state or jobset
+            return
         except HTTPError as error:
             status = error.code
             error.close()
             self.send_error(404 if status == 404 else 502)
             return
-        except (URLError, OSError, ValueError, KeyError):
+        except (URLError, OSError, ValueError):
             self.send_error(502)
             return
         self.send_response(200)
