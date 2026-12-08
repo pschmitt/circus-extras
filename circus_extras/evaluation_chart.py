@@ -109,9 +109,10 @@ def document(width, height, label, theme, body):
         "text{font:13px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;"
         f"fill:{THEMES[theme]['text']}}}"
         f".dim{{fill:{THEMES[theme]['dim']}}}"
-        ".big{font-size:15px;font-weight:600}.num{font-weight:600;font-variant-numeric:tabular-nums}"
+        ".big{font-size:15px;font-weight:600}.small{font-size:12px}.num{font-weight:600;font-variant-numeric:tabular-nums}"
         ".track{fill:#8c959f;fill-opacity:.18}"
         f".edge{{fill:none;stroke:{THEMES[theme]['edge']}}}"
+        f".icon{{fill:none;stroke:{THEMES[theme]['text']};stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}}"
         ".run{animation:pulse 1.6s ease-in-out infinite}"
         "@keyframes pulse{50%{opacity:.5}}"
         "@media (prefers-reduced-motion:reduce){.run{animation:none}}"
@@ -136,12 +137,30 @@ def headline(totals):
 def head_svg(totals, theme="light"):
     """How far the builds are, and the bar of all of them."""
     state, colour = headline(totals)
-    return document(WIDTH, 44, alt_text(totals), theme, [
+    return document(WIDTH, 66, alt_text(totals), theme, [
         f'<text class="big" x="0" y="17">{totals["done"]} <tspan class="dim">of</tspan> {totals["total"]}'
         f' <tspan class="dim">jobs done</tspan></text>',
         f'<text class="big" x="{WIDTH}" y="17" text-anchor="end" style="fill:{colour}">{state}</text>',
         *bar(totals, 0, 28, WIDTH, 12),
+        *legend_row(totals, 58),
     ])
+
+
+def legend_row(totals, y):
+    """A dot, the state and its count for each state with builds, under the bar."""
+    labels = {key: (label, colour) for key, label, colour in PARTS}
+    items, x = [], 0
+    for key in legend(totals):
+        label, colour = labels[key]
+        dot = "url(#hatch)" if key == "held" else colour
+        items += [
+            f'<circle cx="{x + 5:.0f}" cy="{y - 4.5}" r="5" fill="{dot}"/>',
+            f'<text class="small" x="{x + 14:.0f}" y="{y}"><tspan class="dim">{label}</tspan>'
+            f' (<tspan class="num">{totals[key]}</tspan>)</text>',
+        ]
+        # text_width measures 13px and runs wide; the legend is 12px.
+        x += 14 + 0.8 * text_width(f"{label} ({totals[key]})") + 14
+    return items
 
 
 def legend(totals):
@@ -163,11 +182,20 @@ def pill_svg(totals, key, theme="light"):
     ])
 
 
+# REF_ICONS.system in static/app.js, on a 24-unit grid.
+SYSTEM_ICON = (
+    '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/>'
+    '<path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>'
+)
+
+
 def row_svg(name, counts, theme="light"):
     """One jobset: its name, its bar and done/total."""
-    short = name if len(name) <= 16 else name[:15] + "…"
+    short = name if len(name) <= 14 else name[:13] + "…"
     return document(WIDTH, 22, f"{name}: {alt_text(counts)}", theme, [
-        f'<text x="0" y="15">{escape(short)}</text>',
+        # The dashboard's system icon (a chip), as in its job lists.
+        f'<g class="icon" transform="translate(0 4) scale(.5833)">{SYSTEM_ICON}</g>',
+        f'<text x="19" y="15">{escape(short)}</text>',
         *bar(counts, NAME_WIDTH, 7, WIDTH - NAME_WIDTH - COUNT_WIDTH, 8),
         f'<text class="dim num" x="{WIDTH}" y="15" text-anchor="end">{counts["done"]}/{counts["total"]}</text>',
     ])

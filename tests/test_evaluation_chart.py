@@ -68,10 +68,8 @@ class CommentTests(unittest.TestCase):
         self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}"><picture>', body)
         self.assertRegex(body, rf'srcset="{chart}\?v=[0-9a-f]{{12}}&part=head&theme=dark"')
         self.assertIn('<img alt="1 of 2 jobs done, 1 held" src="', body)
-        # Legend pills link to the jobs in their state; held ones to the force page.
-        self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}/ok"><picture>', body)
-        self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}/force"><picture>', body)
-        self.assertIn("part=pill&name=held&theme=light", body)
+        # No legend pills: the bar and the jobset rows say it all.
+        self.assertNotIn("part=pill", body)
         self.assertIn("part=jobset&name=aarch64&theme=light", body)
         self.assertIn('alt="aarch64: 0 of 1 jobs done, 1 held"', body)
         self.assertNotIn("🟩", body)
@@ -86,7 +84,7 @@ class CommentTests(unittest.TestCase):
         self.assertIn("part=head", quiet)
         self.assertNotIn("View evaluation details", quiet)
         self.assertIn("### 🎪 Circus · 000000000000\n", quiet)
-        self.assertTrue(quiet.endswith("commit 000000000000"))
+        self.assertTrue(quiet.endswith("</details>"))
         plain = comment_body(evaluation, builds, "https://build.example.com", True, jobsets)
         self.assertIn("🟩", plain)
         self.assertNotIn("/badge/evaluation/", plain)

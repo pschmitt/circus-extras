@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from .api import Circus, held, skip_while_circus_down
-from .evaluation_chart import FAILED_BUILDS, PARTS, alt_text, legend, tally, version
+from .evaluation_chart import FAILED_BUILDS, alt_text, tally, version
 from .github import GitHub as GitHubClient
 from .github_webhook import repository_slug
 
@@ -140,15 +140,12 @@ def jobset_rows(jobsets, public_url):
     return lines + [""]
 
 
-CHART_LINKS = {"ok": "ok", "fail": "fail", "run": "run", "queued": "queued", "held": "force"}
-
-
 def chart_image(evaluation, builds, public_url, jobsets):
     """The dashboard's SVG chart of these builds, in linked parts.
 
     GitHub strips image maps, so each part is an image of its own with its own
-    link: the bar opens the evaluation, each legend pill the evaluation's jobs
-    in that state, each jobset row that jobset's evaluation. The version query
+    link: the bar opens the evaluation, each jobset row that jobset's
+    evaluation. The version query
     changes with the counts, so GitHub's image proxy fetches new parts whenever
     the comment changes, and the comment changes only when the counts do.
     """
@@ -166,11 +163,6 @@ def chart_image(evaluation, builds, public_url, jobsets):
         )
 
     lines = [picture(detail, "part=head", alt_text(totals))]
-    labels = {key: label for key, label, _ in PARTS}
-    lines.append(" ".join(
-        picture(f"{detail}/{CHART_LINKS[key]}", f"part=pill&name={key}", f"{totals[key]} {labels[key]}")
-        for key in legend(totals)
-    ))
     if jobsets and len(jobsets) > 1:
         for row in sorted(jobsets, key=lambda row: row["name"]):
             alt = cell(f"{row['name']}: {alt_text(tally(row['builds']))}").replace('"', "")
@@ -292,10 +284,10 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, 
     if dashboard and failed:
         # The Circus Extras dashboard can open the evaluation filtered to its failures.
         links.append(f"[{failed} failed job{'' if failed == 1 else 's'}]({detail}/fail)")
-    # A bare SHA, so GitHub links it to the commit.
-    links.append(f"commit {commit}")
-    lines.append(" · ".join(links))
-    return "\n".join(lines)
+    # The title already names (and links) the commit.
+    if links:
+        lines.append(" · ".join(links))
+    return "\n".join(lines).rstrip("\n")
 
 
 def github_jobsets(circus):
