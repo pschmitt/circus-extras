@@ -491,14 +491,7 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .repo-filter input::placeholder { color: var(--faint); }
 .repo-filter input:focus { outline: none; border-color: var(--run); box-shadow: 0 0 0 2px rgba(76, 141, 255, .18); }
 @media (max-width: 760px) { .repo-filter { flex: 1 1 100%; } .repo-filter input { font-size: 16px; } }
-.job-facets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; }
-.job-facets select { font: 0.75rem var(--sans); color: var(--muted); background: var(--raised); border: 1px solid #2c2f36; border-radius: 6px; padding: 4px 8px; max-width: 16rem; }
-.job-facets select[data-active] { color: var(--ink); border-color: var(--run); }
-.job-facets select:focus-visible { outline: none; border-color: var(--run); box-shadow: 0 0 0 2px rgba(76, 141, 255, .18); }
-.facet-clear { font-size: 0.75rem; color: var(--faint); background: none; border: 0; padding: 4px; text-decoration: underline; text-underline-offset: 2px; }
-.facet-clear:hover { color: var(--ink); }
 .filter .tab-held { color: var(--warn); font-size: 0.75rem; }
-@media (max-width: 760px) { .job-facets select { font-size: 16px; flex: 1 1 40%; max-width: none; } }
 .sort select { font: 0.75rem var(--sans); color: var(--ink); background: var(--raised); border: 1px solid #2c2f36; border-radius: 6px; padding: 4px 8px; }
 
 .load-more { display: flex; justify-content: center; padding: 4px 0 8px; }
@@ -526,6 +519,12 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .filter-button.active svg { fill: color-mix(in srgb, var(--run) 30%, transparent); }
 .filter-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 3px; width: 280px; padding: 10px; background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 92%, #4c8dff 8%), var(--panel) 60px); border: 1px solid #2c2f36; border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, .5); font-size: 0.8125rem; }
 .filter-menu[hidden] { display: none; }
+.filter-menu { overflow-y: auto; overscroll-behavior: contain; }
+.filter-choice[data-tone="held"] { --tone: var(--warn); }
+.filter-choice[data-tone="queued"] { --tone: var(--muted); }
+.filter-choice[data-tone="plain"] .filter-mark { background: var(--rule-soft); }
+.filter-choice .filter-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-empty { margin: 0; padding: 6px 6px 2px; color: var(--faint); }
 .filter-title { padding: 2px 6px 8px; color: var(--ink-strong); font-weight: 600; }
 .filter-heading { padding: 10px 6px 4px; color: var(--faint); font-size: 0.6875rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
 /* Hide superseded: a switch. */

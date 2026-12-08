@@ -1374,15 +1374,16 @@ function passesEvalFilter(group) {
   return true;
 }
 
-function filterButton() {
+// The funnel button and its menu; the evaluations list and the jobs list each fill it.
+function filterButton(fill = renderFilterMenu, label = "Filter evaluations", active = view.listFilter.show !== "all") {
   const button = el("button", "filter-button");
   button.type = "button";
-  button.title = "Filter evaluations";
-  button.setAttribute("aria-label", "Filter evaluations");
+  button.title = label;
+  button.setAttribute("aria-label", label);
   button.setAttribute("aria-haspopup", "dialog");
   button.setAttribute("aria-expanded", String(Boolean(filterMenu.isConnected && !filterMenu.hidden)));
-  // Hiding superseded evaluations is the default: only a phase filter marks the button.
-  if (view.listFilter.show !== "all") button.classList.add("active");
+  // For evaluations, hiding superseded ones is the default: only a phase filter marks the button.
+  if (active) button.classList.add("active");
   const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   icon.setAttribute("viewBox", "0 0 24 24");
   icon.setAttribute("aria-hidden", "true");
@@ -1390,7 +1391,7 @@ function filterButton() {
   button.append(icon);
   button.addEventListener("click", event => {
     event.stopPropagation();
-    if (filterMenu.hidden) openFilterMenu(button);
+    if (filterMenu.hidden) openFilterMenu(button, fill, label);
     else filterMenu.hidden = true;
   });
   return button;
@@ -1458,10 +1459,12 @@ function renderFilterMenu() {
   filterMenu.replaceChildren(title, hide, heading, ...options, reset);
 }
 
-function openFilterMenu(button) {
-  renderFilterMenu();
+function openFilterMenu(button, fill = renderFilterMenu, label = "Filter evaluations") {
+  filterMenu.setAttribute("aria-label", label);
+  fill();
   filterMenu.hidden = false;
   const box = button.getBoundingClientRect();
+  filterMenu.style.maxHeight = `${Math.max(160, innerHeight - box.bottom - 16)}px`;
   const width = filterMenu.offsetWidth;
   filterMenu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
   filterMenu.style.top = `${box.bottom + 6}px`;
@@ -1897,46 +1900,69 @@ function facetMatch(entry, except) {
   return JOB_FACETS.every(([key, value]) => key === except || !view.jobFacets[key] || value(entry) === view.jobFacets[key]);
 }
 
-function jobFacetBar(rows) {
-  const bar = el("div", "job-facets");
-  bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", "Filter jobs");
+const FACET_NAMES = {status: "Status", project: "Project", jobset: "Jobset", system: "System"};
+
+function jobStatusTone(key) {
+  if (key === "held") return "held";
+  if (key === "pending") return "queued";
+  if (key === "running") return "run";
+  if (key === "succeeded") return "ok";
+  return "fail";
+}
+
+// The jobs list's funnel menu: one section per facet with more than one value,
+// each choice counted with the other facets applied.
+function renderJobFilterMenu() {
+  const rows = view.jobList?.state === view.jobsFilter ? view.jobList.jobs || [] : [];
+  const sections = [];
   for (const [key, value] of JOB_FACETS) {
     const counts = new Map();
+    let any = 0;
     for (const entry of rows) {
       if (!facetMatch(entry, key)) continue;
+      any++;
       const found = value(entry);
       if (found) counts.set(found, (counts.get(found) || 0) + 1);
     }
     const chosen = view.jobFacets[key];
     if (chosen && !counts.has(chosen)) counts.set(chosen, 0);
     if (counts.size < 2 && !chosen) continue;  // nothing to choose between
-    const select = el("select");
-    select.dataset.facet = key;
-    select.setAttribute("aria-label", `Filter by ${key}`);
-    select.append(new Option(`any ${key}`, ""));
     const named = found => key === "status" ? jobStatusName(found) : found;
-    for (const [found, count] of [...counts].sort((a, b) => named(a[0]).localeCompare(named(b[0]), undefined, {numeric: true}))) {
-      select.append(new Option(`${named(found)} (${fmt(count)})`, found));
+    const choices = [["", `Any ${key}`, any, "all"],
+      ...[...counts].sort((a, b) => named(a[0]).localeCompare(named(b[0]), undefined, {numeric: true}))
+        .map(([found, count]) => [found, named(found), count, key === "status" ? jobStatusTone(found) : "plain"])];
+    sections.push(el("div", "filter-heading", FACET_NAMES[key]));
+    for (const [found, label, count, tone] of choices) {
+      const option = el("label", "filter-choice");
+      option.dataset.tone = tone;
+      const radio = el("input");
+      radio.type = "radio";
+      radio.name = `job-${key}`;
+      radio.value = found;
+      radio.checked = (chosen || "") === found;
+      radio.addEventListener("change", () => {
+        view.jobFacets[key] = found || null;
+        renderJobFilterMenu();
+        render();
+      });
+      option.append(radio, el("span", "filter-mark"), el("span", "filter-label", label), el("span", "filter-count", fmt(count)));
+      sections.push(option);
     }
-    select.value = chosen || "";
-    if (chosen) select.dataset.active = "true";
-    select.addEventListener("change", () => {
-      view.jobFacets[key] = select.value || null;
-      render();
-    });
-    bar.append(select);
   }
-  if (Object.values(view.jobFacets).some(Boolean)) {
-    const clear = el("button", "facet-clear", "clear filters");
-    clear.type = "button";
-    clear.addEventListener("click", () => {
-      view.jobFacets = {};
-      render();
-    });
-    bar.append(clear);
-  }
-  return bar;
+  if (!sections.length) sections.push(el("p", "filter-empty", "Nothing to filter: these jobs share one status, project, jobset and system."));
+  const reset = el("button", "filter-reset", "Clear filters");
+  reset.type = "button";
+  reset.disabled = !jobFacetsActive();
+  reset.addEventListener("click", () => {
+    view.jobFacets = {};
+    renderJobFilterMenu();
+    render();
+  });
+  filterMenu.replaceChildren(el("div", "filter-title", "Filter jobs"), ...sections, reset);
+}
+
+function jobFacetsActive() {
+  return Object.values(view.jobFacets).some(Boolean);
 }
 
 function renderJobs() {
@@ -1951,7 +1977,8 @@ function renderJobs() {
   }
   loadJobs(filter);
   const listing = view.jobList?.state === filter ? view.jobList : null;
-  $("#evals-title").replaceChildren("Jobs ", el("span", "muted", `· ${label} · across Circus`));
+  $("#evals-title").replaceChildren("Jobs ", el("span", "muted", `· ${label} · across Circus`),
+    filterButton(renderJobFilterMenu, "Filter jobs", jobFacetsActive()));
   const tabs = el("nav", "filters");
   tabs.setAttribute("aria-label", "Jobs by state");
   for (const [key, name] of JOB_TABS) {
@@ -1974,27 +2001,15 @@ function renderJobs() {
   else if (listing.error) list.append(el("p", "empty", "The job list is unavailable right now."));
   else if (!loaded.length) list.append(el("p", "empty", `No ${label} jobs.`));
   else if (!rows.length) list.append(el("p", "empty", `No ${label} jobs match these filters.`));
-  // A live update must not close a filter menu the viewer has open: keep that bar.
-  const container = $("#evals");
-  const open = container.querySelector(".job-facets");
-  const keep = open?.contains(document.activeElement) ? open : null;
-  const facets = keep || jobFacetBar(loaded);
-  const before = [link("#", "back", "← all evaluations"), tabs];
-  const after = [];
+  const parts = [link("#", "back", "← all evaluations"), tabs];
   if (listing && listing.total > listing.shown) {
-    after.push(el("p", "list-note", `Showing the newest ${fmt(listing.shown)} of ${fmt(listing.total)} ${label} jobs`
+    parts.push(el("p", "list-note", `Showing the newest ${fmt(listing.shown)} of ${fmt(listing.total)} ${label} jobs`
       + (rows.length < loaded.length ? `, ${fmt(rows.length)} of them match.` : ".")));
   } else if (rows.length < loaded.length) {
-    after.push(el("p", "list-note", `${fmt(rows.length)} of ${fmt(loaded.length)} ${label} jobs match.`));
+    parts.push(el("p", "list-note", `${fmt(rows.length)} of ${fmt(loaded.length)} ${label} jobs match.`));
   }
-  after.push(list);
-  if (!keep) {
-    container.replaceChildren(...before, facets, ...after);
-    return;
-  }
-  for (const child of [...container.children]) if (child !== keep) child.remove();
-  keep.before(...before);
-  keep.after(...after);
+  parts.push(list);
+  $("#evals").replaceChildren(...parts);
 }
 
 function workerOffline(worker) {
