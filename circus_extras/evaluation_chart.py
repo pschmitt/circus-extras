@@ -28,6 +28,9 @@ PARTS = (
     ("held", "held", "#d4a72c"),
 )
 WIDTH = 480
+# Bump when the drawing changes: it is part of the image URLs, so GitHub's
+# image proxy, which caches by URL, fetches the new drawing.
+LAYOUT = 2
 NAME_WIDTH = 120
 COUNT_WIDTH = 64
 # Text colours of GitHub's light and dark themes. Inside an <img> the SVG's
@@ -61,7 +64,7 @@ def tally(builds):
 
 def version(totals, jobsets):
     """A short digest of what the chart shows: a new one makes camo fetch it again."""
-    text = repr((totals, sorted((name, sorted(counts.items())) for name, counts in jobsets)))
+    text = repr((LAYOUT, totals, sorted((name, sorted(counts.items())) for name, counts in jobsets)))
     return sha256(text.encode()).hexdigest()[:12]
 
 
