@@ -278,9 +278,6 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, 
         lines += ["", "</details>", ""]
 
     links = [f"🔗 [**View evaluation details**]({detail})"]
-    if dashboard and waiting:
-        # Opens the dashboard, which asks a maintainer to confirm; forcing needs that click.
-        links.append(f"▶️ [Build {waiting} held anyway]({detail}/force)")
     if dashboard and counts["pending"] > waiting:
         # Opens the queued jobs with the bump button highlighted; bumping needs a click there.
         links.append(f"⏫ [Bump {counts['pending'] - waiting} queued to front]({detail}/bump)")

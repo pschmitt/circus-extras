@@ -112,7 +112,9 @@ class PRCommentTests(unittest.TestCase):
         base = f"https://build.example.com/evaluation/{UUID(int=1)}"
         self.assertIn("**2 builds are held**", body)
         self.assertIn("ARM runners", body)
-        self.assertIn(f"▶️ [Build 2 held anyway]({base}/force)", body)
+        # The callout carries the only Build anyway link; the footer does not repeat it.
+        self.assertEqual(body.count(f"({base}/force)"), 1)
+        self.assertIn(f"[▶️ Build anyway]({base}/force)", body)
         # Bumping cannot move held builds: the bump link counts the others only.
         self.assertIn(f"⏫ [Bump 1 queued to front]({base}/bump)", body)
         plain = comment_body(evaluation, builds, "https://ci.example.com")
