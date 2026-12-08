@@ -168,7 +168,9 @@ def chart_image(evaluation, builds, public_url, jobsets):
             alt = cell(f"{row['name']}: {alt_text(tally(row['builds']))}").replace('"', "")
             href = f"{public_url}/evaluation/{UUID(row['evaluation']['id'])}"
             lines.append(picture(href, f"part=jobset&name={quote(row['name'], safe='')}", alt))
-    return "<br>\n".join(lines)
+    # One newline between parts: GitHub turns it into a line break, and a
+    # <br> on top of it left an empty line after every part.
+    return "\n".join(lines)
 
 
 def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, chart=False):

@@ -27,12 +27,14 @@ PARTS = (
     ("queued", "queued", "#8c959f"),
     ("held", "held", "#d4a72c"),
 )
-WIDTH = 480
+# Narrow enough that a phone shows it near its own size, so the text stays
+# readable; GitHub scales wider images down to the comment's width.
+WIDTH = 400
 # Bump when the drawing changes: it is part of the image URLs, so GitHub's
 # image proxy, which caches by URL, fetches the new drawing.
-LAYOUT = 2
-NAME_WIDTH = 120
-COUNT_WIDTH = 64
+LAYOUT = 3
+NAME_WIDTH = 112
+COUNT_WIDTH = 60
 # Text colours of GitHub's light and dark themes. Inside an <img> the SVG's
 # own prefers-color-scheme follows the OS, not GitHub's theme, so the comment
 # picks a variant with <picture>, which GitHub matches to its theme.
@@ -109,10 +111,10 @@ def document(width, height, label, theme, body):
         f' role="img" aria-label="{escape(label)}">',
         f"<title>{escape(label)}</title>",
         "<style>"
-        "text{font:13px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;"
+        "text{font:15px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;"
         f"fill:{THEMES[theme]['text']}}}"
         f".dim{{fill:{THEMES[theme]['dim']}}}"
-        ".big{font-size:15px;font-weight:600}.small{font-size:12px}.num{font-weight:600;font-variant-numeric:tabular-nums}"
+        ".big{font-size:17px;font-weight:600}.small{font-size:14px}.num{font-weight:600;font-variant-numeric:tabular-nums}"
         ".track{fill:#8c959f;fill-opacity:.18}"
         f".edge{{fill:none;stroke:{THEMES[theme]['edge']}}}"
         f".icon{{fill:none;stroke:{THEMES[theme]['text']};stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}}"
@@ -140,30 +142,40 @@ def headline(totals):
 def head_svg(totals, theme="light"):
     """How far the builds are, and the bar of all of them."""
     state, colour = headline(totals)
-    return document(WIDTH, 66, alt_text(totals), theme, [
-        f'<text class="big" x="0" y="17">{totals["done"]} <tspan class="dim">of</tspan> {totals["total"]}'
+    legend_items, lines = legend_row(totals, 66)
+    return document(WIDTH, 66 + LEGEND_LINE * (lines - 1) + 6, alt_text(totals), theme, [
+        f'<text class="big" x="0" y="19">{totals["done"]} <tspan class="dim">of</tspan> {totals["total"]}'
         f' <tspan class="dim">jobs done</tspan></text>',
-        f'<text class="big" x="{WIDTH}" y="17" text-anchor="end" style="fill:{colour}">{state}</text>',
-        *bar(totals, 0, 28, WIDTH, 12),
-        *legend_row(totals, 58),
+        f'<text class="big" x="{WIDTH}" y="19" text-anchor="end" style="fill:{colour}">{state}</text>',
+        *bar(totals, 0, 31, WIDTH, 12),
+        *legend_items,
     ])
 
 
+LEGEND_LINE = 22
+
+
 def legend_row(totals, y):
-    """A dot, the state and its count for each state with builds, under the bar."""
+    """A dot, the state and its count for each state with builds, under the bar.
+
+    Wraps onto further lines when the states do not fit; returns the SVG
+    elements and the number of lines."""
     labels = {key: (label, colour) for key, label, colour in PARTS}
-    items, x = [], 0
+    items, x, lines = [], 0, 1
     for key in legend(totals):
         label, colour = labels[key]
+        # text_width measures 13px and runs a little wide; the legend is 14px.
+        width = 15 + 0.92 * text_width(f"{label} ({totals[key]})") * 14 / 13
+        if x and x + width > WIDTH:
+            x, y, lines = 0, y + LEGEND_LINE, lines + 1
         dot = "url(#hatch)" if key == "held" else colour
         items += [
-            f'<circle cx="{x + 5:.0f}" cy="{y - 4.5}" r="5" fill="{dot}"/>',
-            f'<text class="small" x="{x + 14:.0f}" y="{y}"><tspan class="dim">{label}</tspan>'
+            f'<circle cx="{x + 5:.0f}" cy="{y - 5}" r="5" fill="{dot}"/>',
+            f'<text class="small" x="{x + 15:.0f}" y="{y}"><tspan class="dim">{label}</tspan>'
             f' (<tspan class="num">{totals[key]}</tspan>)</text>',
         ]
-        # text_width measures 13px and runs wide; the legend is 12px.
-        x += 14 + 0.8 * text_width(f"{label} ({totals[key]})") + 14
-    return items
+        x += width + 16
+    return items, lines
 
 
 def legend(totals):
@@ -194,13 +206,13 @@ SYSTEM_ICON = (
 
 def row_svg(name, counts, theme="light"):
     """One jobset: its name, its bar and done/total."""
-    short = name if len(name) <= 14 else name[:13] + "…"
-    return document(WIDTH, 22, f"{name}: {alt_text(counts)}", theme, [
+    short = name if len(name) <= 10 else name[:9] + "…"
+    return document(WIDTH, 26, f"{name}: {alt_text(counts)}", theme, [
         # The dashboard's system icon (a chip), as in its job lists.
-        f'<g class="icon" transform="translate(0 4) scale(.5833)">{SYSTEM_ICON}</g>',
-        f'<text x="19" y="15">{escape(short)}</text>',
-        *bar(counts, NAME_WIDTH, 7, WIDTH - NAME_WIDTH - COUNT_WIDTH, 8),
-        f'<text class="dim num" x="{WIDTH}" y="15" text-anchor="end">{counts["done"]}/{counts["total"]}</text>',
+        f'<g class="icon" transform="translate(0 5) scale(.6667)">{SYSTEM_ICON}</g>',
+        f'<text x="22" y="18">{escape(short)}</text>',
+        *bar(counts, NAME_WIDTH, 9, WIDTH - NAME_WIDTH - COUNT_WIDTH, 8),
+        f'<text class="dim num" x="{WIDTH}" y="18" text-anchor="end">{counts["done"]}/{counts["total"]}</text>',
     ])
 
 
