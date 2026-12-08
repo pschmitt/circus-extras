@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from .api import Circus, held, skip_while_circus_down
+from .evaluation_chart import FAILED_BUILDS, alt_text, tally, version
 from .github import GitHub as GitHubClient
 from .github_webhook import repository_slug
 
@@ -27,10 +28,6 @@ EVALUATION_LABELS = {
     "cancelled": "Evaluation was cancelled",
 }
 EVALUATION_BROKEN = ("failed", "timed_out", "cancelled")
-FAILED_BUILDS = {
-    "failed", "dependency_failed", "failed_with_output", "timeout", "cached_failure",
-    "log_limit_exceeded", "nar_size_limit_exceeded", "non_deterministic", "oom_killed",
-}
 
 
 class GitHub(GitHubClient):
@@ -143,7 +140,26 @@ def jobset_rows(jobsets, public_url):
     return lines + [""]
 
 
-def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
+def chart_image(evaluation, builds, public_url, jobsets):
+    """The dashboard's SVG chart of these builds, linked to the evaluation.
+
+    The version query changes with the counts, so GitHub's image proxy fetches
+    a new chart whenever the comment changes, and the comment changes only
+    when the counts do.
+    """
+    totals = tally(builds)
+    named = [(row["name"], tally(row["builds"])) for row in jobsets or ()]
+    evaluation_id = UUID(evaluation["id"])
+    image = f"{public_url}/badge/evaluation/{evaluation_id}.svg?v={version(totals, named)}&theme="
+    # GitHub picks the <source> that matches its own theme, not the OS's.
+    return (
+        f'<a href="{public_url}/evaluation/{evaluation_id}"><picture>'
+        f'<source media="(prefers-color-scheme: dark)" srcset="{image}dark">'
+        f'<img alt="{alt_text(totals)}" src="{image}light"></picture></a>'
+    )
+
+
+def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, chart=False):
     counts = Counter(build["status"] for build in builds)
     active = sum(counts[status] for status in ACTIVE)
     failed_builds = [build for build in builds if build["status"] in FAILED_BUILDS]
@@ -202,7 +218,9 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
     lines.append("")
 
     # Until the evaluation runs, the tables would only show stale or zero counts.
-    if total and not queued:
+    if total and not queued and chart:
+        lines += [chart_image(evaluation, builds, public_url, jobsets), ""]
+    elif total and not queued:
         lines += [
             progress_bar(counts["succeeded"], failed, counts["running"], counts["pending"], detail if dashboard else None),
             "",
@@ -211,7 +229,7 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None):
             f"| **{counts['succeeded']}** | **{failed}** | **{counts['running']}** | **{counts['pending']}** |",
             "",
         ]
-    if jobsets and len(jobsets) > 1 and not queued:
+    if jobsets and len(jobsets) > 1 and not queued and not chart:
         lines += jobset_rows(jobsets, public_url)
 
     if failed_builds:
@@ -314,7 +332,7 @@ def merge_evaluations(evaluations, builds_by_evaluation):
     return dict(headline, status=status), builds
 
 
-def planned_comments(circus, public_url, horizon, dashboard=False):
+def planned_comments(circus, public_url, horizon, dashboard=False, chart=False):
     repositories = None
     pulls = {}
     cutoff = datetime.now(timezone.utc) - horizon
@@ -354,11 +372,11 @@ def planned_comments(circus, public_url, horizon, dashboard=False):
             for row in evaluations
         ]
         active = evaluation["status"] in ACTIVE or any(build["status"] in ACTIVE for build in builds)
-        body = comment_body(evaluation, builds, public_url, dashboard, jobsets)
+        body = comment_body(evaluation, builds, public_url, dashboard, jobsets, chart)
         yield repo, number, head["commit"], body, active
 
 
-def sync(circus, github, author, public_url, state_file, horizon, dashboard=False):
+def sync(circus, github, author, public_url, state_file, horizon, dashboard=False, chart=False):
     initializing = False
     try:
         old = json.loads(state_file.read_text())
@@ -367,7 +385,7 @@ def sync(circus, github, author, public_url, state_file, horizon, dashboard=Fals
         initializing = True
     current = {}
     failed = False
-    for repo, number, commit, body, active in planned_comments(circus, public_url, horizon, dashboard):
+    for repo, number, commit, body, active in planned_comments(circus, public_url, horizon, dashboard, chart):
         key = f"{repo}#{number}"
         current[key] = body
         if old.get(key) == body or (initializing and not active):
@@ -397,6 +415,8 @@ def main():
     parser.add_argument("--author", required=True)
     parser.add_argument("--state-file", type=Path, required=True)
     parser.add_argument("--history-hours", type=int, default=72)
+    parser.add_argument("--chart", action="store_true",
+                        help="Show the dashboard's public SVG chart instead of the emoji bar (needs --dashboard-url)")
     args = parser.parse_args()
     for option, value in (("--public-url", args.public_url), ("--dashboard-url", args.dashboard_url)):
         if value is None:
@@ -404,6 +424,8 @@ def main():
         url = urlsplit(value)
         if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
             parser.error(f"{option} requires an HTTPS origin")
+    if args.chart and args.dashboard_url is None:
+        parser.error("--chart requires --dashboard-url")
     return sync(
         Circus(args.circus_url, args.api_key_file),
         GitHub(args.github_token_file),
@@ -412,6 +434,7 @@ def main():
         args.state_file,
         timedelta(hours=args.history_hours),
         dashboard=args.dashboard_url is not None,
+        chart=args.chart,
     )
 
 

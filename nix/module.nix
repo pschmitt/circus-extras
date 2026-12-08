@@ -157,7 +157,9 @@ in
       description = ''
         Serve README badges at /badge/<repository>.svg, and a link to the
         repository's evaluations at /badge/<repository>, to anyone. They show
-        only the result of the latest push, read with apiKeyFile.
+        only the result of the latest push, read with apiKeyFile. Also serves
+        /badge/evaluation/<id>.svg, the build chart of pull request comments
+        (counts and jobset names of that evaluation, for anyone who has its id).
       '';
     };
 
@@ -622,6 +624,8 @@ in
                   "--dashboard-url"
                   comments.dashboardUrl
                 ]
+                # The chart is served by the dashboard's public badge routes.
+                ++ lib.optional (comments.dashboardUrl != null && cfg.publicBadges) "--chart"
               );
             };
           };

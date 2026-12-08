@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .api import Circus, arm_overflow_queue, assigned_workers, exact_output, ready_queue
 from .badge import Badges, svg as badge_svg
+from .evaluation_chart import Charts
 from . import board as board_module
 from .board import Board, decompress_log
 from .bump import BOOSTS, build_to_front, evaluation_to_front, may_bump
@@ -105,6 +106,7 @@ EFFECT_LOG = re.compile(r"/effects/([0-9a-f]{40}|[0-9a-f]{64})/([A-Za-z0-9][A-Za
 EFFECT_LOG_TAIL = 512 * 1024
 BUILD_LINK = re.compile(rf"/build/({ID})(?:/log)?")
 PROJECT_LINK = re.compile(rf"/(?:dash|simple)/project/({ID})")
+EVALUATION_CHART = re.compile(rf"/badge/evaluation/({ID})\.svg")
 BADGE = re.compile(r"/badge/([A-Za-z0-9._-]{1,100}?)(\.svg)?")
 EVALUATION_LINK = re.compile(rf"/evaluations?/({ID})(?:/(fail|run|queued|ok|skip|bump|force))?")
 OUTPUT_ROUTE = re.compile(r"/job/([a-z0-9_-]+)/([a-z0-9_-]+)/([a-z0-9_.-]+)/latest")
@@ -115,6 +117,7 @@ EFFECT_RUNS = 10       # publishing runs on the board
 EFFECT_RUNS_MAX = 50   # publishing runs one /effects request may ask for
 BOARDS = {}
 BADGES = {}
+CHARTS = {}
 FORGES = {}
 
 
@@ -210,6 +213,7 @@ class Handler(BaseHTTPRequestHandler):
         self.options = options
         self.board = BOARDS.get(id(circus)) or BOARDS.setdefault(id(circus), Board(circus))
         self.badges = BADGES.get(id(circus)) or BADGES.setdefault(id(circus), Badges(self.board))
+        self.charts = CHARTS.get(id(circus)) or CHARTS.setdefault(id(circus), Charts(self.board))
         token = getattr(options, "github_token_file", None)
         self.forge = FORGES.get(token) or FORGES.setdefault(token, ForgeMeta(GitHub(token)))
         super().__init__(*args, **kwargs)
@@ -241,6 +245,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "image/svg+xml")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "public, max-age=60")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def evaluation_chart(self, evaluation_id, query):
+        """A pull request evaluation's chart, public: GitHub's image proxy has no session."""
+        theme = "dark" if parse_qs(query).get("theme") == ["dark"] else "light"
+        try:
+            body, finished = self.charts.chart(evaluation_id, theme)
+        except HTTPError as error:
+            status = error.code
+            error.close()
+            self.send_error(404 if status == 404 else 502)
+            return
+        except (URLError, OSError, ValueError, KeyError):
+            self.send_error(502)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/svg+xml")
+        self.send_header("Content-Length", str(len(body)))
+        # The comment links a new ?v= whenever the counts change.
+        self.send_header("Cache-Control", "public, max-age=" + ("86400" if finished else "60"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
         self.end_headers()
@@ -339,6 +366,8 @@ class Handler(BaseHTTPRequestHandler):
                 # dashboard, whose script acts for a signed-in user allowed to (same-origin POST).
                 suffix = {None: "", "bump": "/queued/bump", "force": "/queued/force"}.get(match[2], f"/{match[2]}")
                 self.redirect("/#eval/" + match[1] + suffix)
+            elif getattr(self.options, "public_badges", False) and (match := EVALUATION_CHART.fullmatch(path)):
+                self.evaluation_chart(match[1], url.query)
             elif getattr(self.options, "public_badges", False) and (match := BADGE.fullmatch(path)):
                 self.badge(*match.groups())
             elif (match := PROJECT_LINK.fullmatch(path)):

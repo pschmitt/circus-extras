@@ -485,6 +485,31 @@ class Board:
                         if other["commit_hash"] == row["commit_hash"] and other.get("pr_number") == row.get("pr_number"))
         return [self.evaluation(other, jobsets, cookie) for other in rows]
 
+    def pull_request_evaluations(self, evaluation_id):
+        """[(evaluation, jobset name)]: this one and each sibling jobset's newest
+        evaluation of the same commit and pull request, read with the service key."""
+        row = self.circus.get(f"/evaluations/{evaluation_id}")
+        with self.lock:
+            jobsets = self.jobsets
+        if row["jobset_id"] not in jobsets:
+            overview = self.overview(None)
+            jobsets = self.jobset_map([{"id": r["id"], "name": r["name"]} for r in overview["projects"]], None)
+        project = jobsets.get(row["jobset_id"], {}).get("project_id")
+        rows = [(row, jobsets.get(row["jobset_id"], {}).get("jobset", ""))]
+        for jobset_id, owner in jobsets.items():
+            if jobset_id == row["jobset_id"] or owner["project_id"] != project:
+                continue
+            siblings = self.circus.get("/evaluations", jobset_id=jobset_id, limit=30)["items"]
+            sibling = next((other for other in siblings if other["commit_hash"] == row["commit_hash"]
+                            and other.get("pr_number") == row.get("pr_number")), None)
+            if sibling is not None:
+                rows.append((sibling, owner["jobset"]))
+        return rows
+
+    def raw_builds(self, evaluation_id):
+        """An evaluation's builds as Circus returns them, read with the service key."""
+        return self.page("/builds", None, MAX_JOBS, evaluation_id=evaluation_id)
+
     def owner(self, evaluation_id, cookie):
         """Commit, project and jobset of an evaluation (immutable, so cached)."""
         with self.lock:
