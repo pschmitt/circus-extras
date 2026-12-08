@@ -319,13 +319,16 @@ def merge_evaluations(evaluations, builds_by_evaluation):
     """One view of every jobset's evaluation of the same pull-request commit.
 
     A pull request is evaluated once per jobset; the comment covers all of
-    them. Jobsets share derivations, so each derivation counts once, with its
-    worst status. The headline evaluation is the one that needs attention.
+    them. Jobsets can list the same job, so each job (name and derivation)
+    counts once, with its worst status. Aliases (two job names for one
+    derivation) still count twice, as in each jobset's own counts. The
+    headline evaluation is the one that needs attention.
     """
     by_drv = {}
     for evaluation in evaluations:
         for build in builds_by_evaluation[evaluation["id"]]:
-            key = build.get("drv_path") or build.get("id") or id(build)
+            drv = build.get("drv_path")
+            key = (build.get("job_name"), drv) if drv else build.get("id") or id(build)
             if key not in by_drv or build_rank(build) < build_rank(by_drv[key]):
                 by_drv[key] = build
     builds = list(by_drv.values())

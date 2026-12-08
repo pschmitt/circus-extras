@@ -152,6 +152,18 @@ class MergeEvaluationTests(unittest.TestCase):
         self.assertIn("3/4 jobs complete", body)
         self.assertNotIn("All builds passed", body)
 
+    def test_aliases_count_as_jobs_like_the_jobset_rows(self):
+        arm = {"id": "arm", "status": "completed", "commit_hash": "a" * 40}
+        x86 = {"id": "x86", "status": "completed", "commit_hash": "a" * 40}
+        builds = {
+            # packages.default aliases packages.rbw: two jobs, one derivation.
+            "arm": [{"status": "pending", "job_name": "packages.rbw", "drv_path": "d"},
+                    {"status": "pending", "job_name": "packages.default", "drv_path": "d"}],
+            "x86": [{"status": "succeeded", "job_name": "packages.rbw", "drv_path": "x"}],
+        }
+        _, merged = merge_evaluations([arm, x86], builds)
+        self.assertEqual(len(merged), 3)
+
     def test_a_running_jobset_keeps_the_comment_active(self):
         done = {"id": "done", "status": "completed", "commit_hash": "a" * 40}
         busy = {"id": "busy", "status": "running", "commit_hash": "a" * 40}
