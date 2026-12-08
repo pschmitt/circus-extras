@@ -77,6 +77,16 @@ class CommentTests(unittest.TestCase):
         self.assertNotIn("🟩", body)
         self.assertNotIn("| ✅ Succeeded", body)
         self.assertNotIn("| | Jobset |", body)
+        # Held builds keep their callout, without the status line the chart replaces.
+        self.assertIn("> [!WARNING]\n> ⏸️ **1 build is held**", body)
+        self.assertNotIn("jobs complete", body)
+        running = [build("succeeded", "a"), build("running", "b")]
+        quiet = comment_body(evaluation, running, "https://build.example.com", True, None, chart=True)
+        self.assertNotIn("> [!", quiet)
+        self.assertIn("part=head", quiet)
+        self.assertNotIn("View evaluation details", quiet)
+        self.assertIn("### 🎪 Circus · 000000000000\n", quiet)
+        self.assertTrue(quiet.endswith("commit 000000000000"))
         plain = comment_body(evaluation, builds, "https://build.example.com", True, jobsets)
         self.assertIn("🟩", plain)
         self.assertNotIn("/badge/evaluation/", plain)

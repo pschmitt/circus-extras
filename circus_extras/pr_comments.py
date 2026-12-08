@@ -222,23 +222,30 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, 
         facts.append(f"{total} jobs discovered" if status == "running" else f"{total - active}/{total} jobs complete")
     if not active and durations:
         facts.append(f"⏱️ longest job {human(max(durations))}")
-    lines = [MARKER, f"### 🎪 Circus · `{commit}`", "", f"> [!{kind}]", f"> {icon} **{label}**" + (f" · {' · '.join(facts)}" if facts else "")]
-    if status == "failed" and evaluation.get("error_message"):
-        lines.append(f"> <sub>{cell(evaluation['error_message'])[:300]}</sub>")
     gates = Counter(gate for gate in map(held, builds) if gate)
     waiting = sum(gates.values())
+    # The chart already shows how the builds are doing; the status callout is
+    # only needed without it (queued or broken evaluations, no chart).
+    charted = bool(total and not queued and chart and status not in EVALUATION_BROKEN)
+    lines = [MARKER, f"### 🎪 Circus · {commit}", ""]
+    if not charted:
+        lines += [f"> [!{kind}]", f"> {icon} **{label}**" + (f" · {' · '.join(facts)}" if facts else "")]
+        if status == "failed" and evaluation.get("error_message"):
+            lines.append(f"> <sub>{cell(evaluation['error_message'])[:300]}</sub>")
+    elif waiting:
+        lines.append("> [!WARNING]")
     if waiting:
         runners = " and ".join(name for gate, name in (("arm", "ARM"), ("kvm", "KVM")) if gates[gate])
-        lines += [
-            ">",
+        lines += ([">"] if not charted else []) + [
             f"> ⏸️ **{waiting} build{' is' if waiting == 1 else 's are'} held**: pull requests run on the"
             f" {runners} runners only once approved, and this one is not yet. A maintainer can"
             " release this commit's builds" + (f" with [▶️ Build anyway]({detail}/force)." if dashboard else " on the dashboard."),
         ]
-    lines.append("")
+    if not charted or waiting:
+        lines.append("")
 
     # Until the evaluation runs, the tables would only show stale or zero counts.
-    if total and not queued and chart:
+    if charted:
         lines += [chart_image(evaluation, builds, public_url, jobsets), ""]
     elif total and not queued:
         lines += [
@@ -249,7 +256,7 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, 
             f"| **{counts['succeeded']}** | **{failed}** | **{counts['running']}** | **{counts['pending']}** |",
             "",
         ]
-    if jobsets and len(jobsets) > 1 and not queued and not chart:
+    if jobsets and len(jobsets) > 1 and not queued and not charted:
         lines += jobset_rows(jobsets, public_url)
 
     if failed_builds:
@@ -277,14 +284,16 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, 
             lines.append(f"| | … {total - JOBS_SHOWN} more on the [evaluation page]({detail}) | | |")
         lines += ["", "</details>", ""]
 
-    links = [f"🔗 [**View evaluation details**]({detail})"]
+    # The chart's headline already opens the evaluation.
+    links = [] if charted else [f"🔗 [**View evaluation details**]({detail})"]
     if dashboard and counts["pending"] > waiting:
         # Opens the queued jobs with the bump button highlighted; bumping needs a click there.
         links.append(f"⏫ [Bump {counts['pending'] - waiting} queued to front]({detail}/bump)")
     if dashboard and failed:
         # The Circus Extras dashboard can open the evaluation filtered to its failures.
         links.append(f"[{failed} failed job{'' if failed == 1 else 's'}]({detail}/fail)")
-    links.append(f"commit `{commit}`")
+    # A bare SHA, so GitHub links it to the commit.
+    links.append(f"commit {commit}")
     lines.append(" · ".join(links))
     return "\n".join(lines)
 
