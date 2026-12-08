@@ -140,7 +140,7 @@ def jobset_rows(jobsets, public_url):
     return lines + [""]
 
 
-CHART_LINKS = {"ok": "ok", "fail": "fail", "run": "run", "queued": "queued", "held": "queued"}
+CHART_LINKS = {"ok": "ok", "fail": "fail", "run": "run", "queued": "queued", "held": "force"}
 
 
 def chart_image(evaluation, builds, public_url, jobsets):

@@ -68,9 +68,9 @@ class CommentTests(unittest.TestCase):
         self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}"><picture>', body)
         self.assertRegex(body, rf'srcset="{chart}\?v=[0-9a-f]{{12}}&part=head&theme=dark"')
         self.assertIn('<img alt="1 of 2 jobs done, 1 held" src="', body)
-        # Legend pills link to the jobs in their state; held ones to the queued list.
+        # Legend pills link to the jobs in their state; held ones to the force page.
         self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}/ok"><picture>', body)
-        self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}/queued"><picture>', body)
+        self.assertIn(f'<a href="https://build.example.com/evaluation/{EVALUATION}/force"><picture>', body)
         self.assertIn("part=pill&name=held&theme=light", body)
         self.assertIn("part=jobset&name=aarch64&theme=light", body)
         self.assertIn('alt="aarch64: 0 of 1 jobs done, 1 held"', body)
