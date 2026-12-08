@@ -650,7 +650,7 @@ function renderTotals(totals) {
     ["Failed", fmt(totals.failed), totals.total ? `${(100 * totals.failed / totals.total).toFixed(2)}% of all builds` : "", "fail"],
     ["Running", fmt(totals.running), view.data?.workers_complete && view.data.workers?.length ? poolSummary(view.data.workers)
       : `${totals.workers_online}/${totals.workers_total} workers online`, "run"],
-    ["Queued", fmt(totals.queued), heldNow(totals) ? `pending now · ${fmt(heldNow(totals))} held for approval` : "pending now"],
+    ["Queued", fmt(totals.queued), heldNow(totals) ? `pending · ${fmt(heldNow(totals))} held` : "pending now"],
     successTile(totals, finished),
   ];
   const targets = {"Total builds": "#", Failed: "#jobs/fail", Running: "#jobs/run", Queued: "#jobs/queued", Succeeded: "#jobs/ok"};
