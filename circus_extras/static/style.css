@@ -306,7 +306,9 @@ button.tip-warn:hover, button.tip-warn:focus-visible { background: var(--rule-so
 .job-worker-name { overflow: hidden; text-overflow: ellipsis; }
 .job-worker.cached { color: var(--faint); font-style: italic; }
 .job-commit { justify-self: start; }
-.job-row .job-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Jobset and system wrap at the " · " rather than being cut off: each label
+   (an inline-flex icon and name) stays whole, the line breaks between them. */
+.job-row .job-meta { min-width: 0; overflow-wrap: anywhere; }
 .job-row .job-meta.stacked { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .job-meta-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-note { margin: 0; font-size: 0.75rem; color: var(--muted); }
