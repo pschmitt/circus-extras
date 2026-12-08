@@ -31,6 +31,7 @@ WHERE status = 'pending' AND system IN ('aarch64-linux', 'x86_64-linux');
 
 GRANT USAGE ON SCHEMA circus_extras_scheduler TO "circus-extras-github-webhook";
 GRANT EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request(text, integer, text) TO "circus-extras-github-webhook";
+GRANT EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request_commit(text, text) TO "circus-extras-github-webhook";
 GRANT EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) TO "circus-extras-github-webhook";
 GRANT EXECUTE ON FUNCTION circus_extras_scheduler.reopen_pull_request(uuid, integer, text, text, timestamptz) TO "circus-extras-github-webhook";
 

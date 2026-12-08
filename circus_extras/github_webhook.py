@@ -19,6 +19,7 @@ from .api import Circus
 
 APP_PATH = "/api/v1/webhooks/github"
 MAX_BODY = 2 * 1024 * 1024
+MAINTAINER_EVENTS = {"pull_request_review", "workflow_run"}
 SLUG = re.compile(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+")
 
 
@@ -84,6 +85,47 @@ def arm_pr_approval(payload, slug, allowed_authors):
     return None
 
 
+def maintainer_approval(event, payload, slug, maintainers):
+    """(number or None, commit) that a maintainer approved on GitHub, or None.
+
+    A maintainer (someone on the author allowlist) approves one commit by
+    approving the pull request in a review, or by letting its workflows run:
+    GitHub then starts the runs as the maintainer ("Approve and run
+    workflows", also a re-run). Each approval names a commit, so the next push
+    needs a new one. Workflow events of pull requests from forks carry no pull
+    request number; the database finds it from the commit's evaluations.
+    """
+    if (payload.get("repository") or {}).get("full_name", "").casefold() != slug:
+        return None
+    if event == "pull_request_review":
+        review = payload.get("review") or {}
+        pr = payload.get("pull_request") or {}
+        number = pr.get("number")
+        commit = review.get("commit_id")
+        if (
+            payload.get("action") == "submitted"
+            and str(review.get("state", "")).casefold() == "approved"
+            and (review.get("user") or {}).get("id") in maintainers
+            and pr.get("state") == "open"
+            and type(number) is int and 0 < number <= 2_147_483_647
+            and isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+        ):
+            return number, commit
+        return None
+    if event == "workflow_run":
+        run = payload.get("workflow_run") or {}
+        commit = run.get("head_sha")
+        if (
+            run.get("event") == "pull_request"
+            # The run GitHub holds for approval is started as the pull request's author.
+            and run.get("conclusion") != "action_required"
+            and (run.get("triggering_actor") or {}).get("id") in maintainers
+            and isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+        ):
+            return None, commit
+    return None
+
+
 class ApprovalStore:
     def __init__(self, database, author_file, psql):
         self.database = database
@@ -112,6 +154,25 @@ class ApprovalStore:
             )
         if payload.get("action") == "reopened":
             self.reopen(payload, project)
+
+    def record_maintainer(self, event, payload, slug):
+        """Approve the commit a maintainer approved on GitHub, if any."""
+        maintainers = json.loads(self.author_file.read_bytes())
+        approval = maintainer_approval(event, payload, slug, maintainers)
+        if approval is None:
+            return
+        number, commit = approval
+        repository = f"https://github.com/{slug}"
+        if number is None:
+            self.run(
+                "SELECT circus_extras_scheduler.approve_pull_request_commit(:'repository', :'commit');",
+                repository=repository, commit=commit,
+            )
+        else:
+            self.run(
+                "SELECT circus_extras_scheduler.approve_pull_request(:'repository', :'number', :'commit');",
+                repository=repository, number=number, commit=commit,
+            )
 
     def reopen(self, payload, project):
         number = payload.get("number")
@@ -180,6 +241,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(401)
                 return
             event = self.headers.get("X-GitHub-Event")
+            if event in MAINTAINER_EVENTS:
+                # Approvals for the worker policy only; Circus has no use for these.
+                payload = json.loads(body)
+                slug = payload["repository"]["full_name"]
+                if not SLUG.fullmatch(slug):
+                    raise ValueError("Invalid GitHub repository")
+                if self.approval_store is not None:
+                    self.approval_store.record_maintainer(event, payload, slug.casefold())
+                self.respond(202)
+                return
             if event not in {"push", "pull_request"}:
                 self.respond(202)
                 return

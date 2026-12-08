@@ -30,19 +30,69 @@ CREATE TABLE IF NOT EXISTS circus_extras_scheduler.pull_request_lifecycle (
   PRIMARY KEY (project_id, number)
 );
 
+-- Approve one commit of a pull request, and release that commit's builds
+-- that are already queued (a GitHub review or workflow approval comes after
+-- the evaluation). The approval names the commit, so the next push is held
+-- again until it is approved in turn.
 CREATE OR REPLACE FUNCTION circus_extras_scheduler.approve_pull_request(
   pr_repository text, pr_number integer, pr_commit text
 )
 RETURNS void
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
+DECLARE
+  approved_repository text;
+BEGIN
+  SELECT r.repository_url INTO approved_repository
+  FROM circus_extras_scheduler.repositories AS r
+  WHERE lower(r.repository_url) = pr_repository AND (r.arm_pull_requests OR r.kvm_pull_requests);
+  IF approved_repository IS NULL THEN
+    RETURN;
+  END IF;
   INSERT INTO circus_extras_scheduler.approved_pull_requests
-  SELECT repository_url, pr_number, pr_commit
-  FROM circus_extras_scheduler.repositories
-  WHERE lower(repository_url) = pr_repository AND (arm_pull_requests OR kvm_pull_requests)
+  VALUES (approved_repository, approve_pull_request.pr_number, pr_commit)
   ON CONFLICT DO NOTHING;
+
+  -- The arm_assignment trigger runs on this no-op update.
+  UPDATE public.builds AS b SET required_features = b.required_features
+  FROM public.evaluations AS e
+  JOIN public.jobsets AS j ON j.id = e.jobset_id
+  JOIN public.projects AS p ON p.id = j.project_id
+  WHERE b.evaluation_id = e.id AND p.repository_url = approved_repository
+    AND e.pr_number = approve_pull_request.pr_number AND e.commit_hash = pr_commit AND b.status = 'pending';
+END;
+$$;
+
+-- Approve a commit whose pull request number the caller does not know: GitHub
+-- leaves it out of workflow events of pull requests from forks. The number
+-- comes from Circus's own evaluations of the commit.
+CREATE OR REPLACE FUNCTION circus_extras_scheduler.approve_pull_request_commit(
+  pr_repository text, pr_commit text
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  found_number integer;
+  approved integer := 0;
+BEGIN
+  FOR found_number IN
+    SELECT DISTINCT e.pr_number
+    FROM public.evaluations AS e
+    JOIN public.jobsets AS j ON j.id = e.jobset_id
+    JOIN public.projects AS p ON p.id = j.project_id
+    WHERE lower(p.repository_url) = pr_repository AND e.commit_hash = pr_commit
+      AND e.pr_number IS NOT NULL
+  LOOP
+    PERFORM circus_extras_scheduler.approve_pull_request(pr_repository, found_number, pr_commit);
+    approved := approved + 1;
+  END LOOP;
+  RETURN approved;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION circus_extras_scheduler.close_pull_request(
@@ -171,6 +221,7 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.force_pull_request(uuid) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request(text, integer, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request_commit(text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION circus_extras_scheduler.reopen_pull_request(uuid, integer, text, text, timestamptz) FROM PUBLIC;
 

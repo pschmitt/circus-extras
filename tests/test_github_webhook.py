@@ -10,7 +10,9 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import UUID
 
-from circus_extras.github_webhook import APP_PATH, ApprovalStore, Handler, arm_pr_approval, project_for, signature
+from circus_extras.github_webhook import (
+    APP_PATH, ApprovalStore, Handler, arm_pr_approval, maintainer_approval, project_for, signature,
+)
 
 
 PROJECT = UUID(int=1)
@@ -89,6 +91,57 @@ class WebhookTest(unittest.TestCase):
         self.assertIsNone(arm_pr_approval(payload, "owner/repo", {124}))
         pr["head"]["repo"] = {"full_name": "fork/repo"}
         self.assertIsNone(arm_pr_approval(payload, "owner/repo", {123}))
+
+    def test_a_maintainer_review_approves_the_reviewed_commit(self):
+        commit = "b" * 40
+        payload = {
+            "action": "submitted",
+            "repository": {"full_name": "Owner/Repo"},
+            "review": {"state": "approved", "user": {"id": 123}, "commit_id": commit},
+            "pull_request": {"number": 42, "state": "open"},
+        }
+        self.assertEqual(maintainer_approval("pull_request_review", payload, "owner/repo", {123}), (42, commit))
+        # Someone else's approval, or a review that is not one, approves nothing.
+        self.assertIsNone(maintainer_approval("pull_request_review", payload, "owner/repo", {124}))
+        payload["review"]["state"] = "commented"
+        self.assertIsNone(maintainer_approval("pull_request_review", payload, "owner/repo", {123}))
+        payload["review"]["state"] = "approved"
+        self.assertIsNone(maintainer_approval("pull_request_review", payload, "other/repo", {123}))
+
+    def test_letting_workflows_run_approves_their_commit(self):
+        commit = "c" * 40
+        run = {"event": "pull_request", "head_sha": commit, "status": "queued", "conclusion": None,
+               "actor": {"id": 999}, "triggering_actor": {"id": 123}}
+        payload = {"action": "requested", "repository": {"full_name": "owner/repo"}, "workflow_run": run}
+        self.assertEqual(maintainer_approval("workflow_run", payload, "owner/repo", {123}), (None, commit))
+        # The run GitHub holds is started as the contributor: no approval yet.
+        run["triggering_actor"] = {"id": 999}
+        self.assertIsNone(maintainer_approval("workflow_run", payload, "owner/repo", {123}))
+        run["triggering_actor"] = {"id": 123}
+        run["conclusion"] = "action_required"
+        self.assertIsNone(maintainer_approval("workflow_run", payload, "owner/repo", {123}))
+        run["conclusion"] = None
+        run["event"] = "push"
+        self.assertIsNone(maintainer_approval("workflow_run", payload, "owner/repo", {123}))
+
+    def test_store_approves_by_number_or_by_commit(self):
+        with TemporaryDirectory() as directory:
+            authors = Path(directory) / "authors"
+            authors.write_text("[123]")
+            store = ApprovalStore("test", authors, "psql")
+            review = {"action": "submitted", "repository": {"full_name": "owner/repo"},
+                      "review": {"state": "APPROVED", "user": {"id": 123}, "commit_id": "d" * 40},
+                      "pull_request": {"number": 7, "state": "open"}}
+            run = {"action": "completed", "repository": {"full_name": "owner/repo"},
+                   "workflow_run": {"event": "pull_request", "head_sha": "e" * 40, "conclusion": "success",
+                                    "triggering_actor": {"id": 123}}}
+            with patch.object(store, "run") as call:
+                store.record_maintainer("pull_request_review", review, "owner/repo")
+                self.assertIn("approve_pull_request(", call.call_args.args[0])
+                self.assertEqual(call.call_args.kwargs["number"], 7)
+                store.record_maintainer("workflow_run", run, "owner/repo")
+                self.assertIn("approve_pull_request_commit(", call.call_args.args[0])
+                self.assertEqual(call.call_args.kwargs["commit"], "e" * 40)
 
     def test_routes_signed_events_and_translates_ready_pull_requests(self):
         circus = StockCircus()
