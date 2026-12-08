@@ -62,7 +62,7 @@ const view = {
   evalId: null,           // evaluation detail view
   evalFilter: "all",
   evalBump: false,        // #eval/<id>/queued/bump: bump the queued builds once (a PR comment's bump link)
-  evalForce: false,       // #eval/<id>/queued/force: point at "Build anyway" (a PR comment's link); never clicks it
+  evalForce: false,       // #eval/<id>/queued/force: point at "Approve and build" (a PR comment's link); never clicks it
   jobsFilter: null,       // jobs across Circus in one state (from the totals)
   jobFacets: {},          // jobs list narrowed by status, project, jobset, system
   jobFacetsState: null,   // the jobs tab the status facet belongs to
@@ -78,7 +78,7 @@ const view = {
   tipTarget: null,
   tipHover: false,
   canBump: false,         // the signed-in Circus user may bump builds to the front
-  canForce: false,        // ... and may release a pull request's held builds ("Build anyway")
+  canForce: false,        // ... and may approve a pull request's held builds ("Approve and build")
   permissionsLoaded: false,  // canBump is known (the answer of /board/me arrived, or failed)
   bumps: new Map(),       // "kind:ids" -> {busy, text} of a bump in flight or just done
 };
@@ -2665,7 +2665,7 @@ async function openLog(job) {
   if (job.state === "queued") {
     statusLines(job.held
       ? [`held: this pull request is not approved for the ${job.held.toUpperCase()} runners.`,
-        "It starts once the pull request is approved, or a maintainer releases this commit with “Build anyway” on its evaluation."]
+        "It starts once the pull request is approved, or a maintainer approves this commit with “Approve and build” on its evaluation."]
       : [`waiting for a ${job.system || "matching"} worker…`]);
     return;
   }
@@ -3274,13 +3274,13 @@ function heldBanner(group) {
   const text = el("p");
   text.append(el("strong", null, `⏸ ${count} build${count === 1 ? " is" : "s are"} held`),
     ` · pull requests run on the ${runners} runners only once approved, and this one is not: its author is not on the allowlist or it comes from a fork. `,
-    "Everything else keeps building; these wait until the pull request is approved or released for this commit.");
+    "Everything else keeps building; these wait until a maintainer approves this commit.");
   banner.append(text);
   const target = group.evaluations.find(row => row.counts.held);
   if (view.canForce && group.pr && target) {
     const button = forceButton(target.id, group, count);
     banner.append(button);
-    // Opened from a PR comment's "Build anyway" link: point at the button. Running a
+    // Opened from a PR comment's "Approve and build" link: point at the button. Running a
     // stranger's code needs a deliberate click, so the link never presses it.
     if (view.evalForce) {
       view.evalForce = false;
@@ -3291,7 +3291,7 @@ function heldBanner(group) {
     }
   } else if (view.evalForce && view.permissionsLoaded) {
     view.evalForce = false;
-    toast("Your Circus account may not release held builds", "failed");
+    toast("Your Circus account may not approve held builds", "failed");
   }
   return banner;
 }
@@ -3303,16 +3303,16 @@ function forceButton(evaluationId, group, count) {
   const button = el("button", "filter bump force");
   const arrow = el("span", "bump-arrow", "▶");
   arrow.setAttribute("aria-hidden", "true");
-  const label = "Build anyway";
+  const label = "Approve and build";
   const text = el("span", "bump-text", state?.text || label);
   button.append(arrow, text);
   button.type = "button";
   button.disabled = Boolean(state);
   if (state) button.dataset.bump = state.tone;
-  button.title = "Run this commit's held builds on the runners. Only this commit: a new push is held again.";
+  button.title = "Approve this commit and run its held builds on the runners. Only this commit: a new push needs a new approval.";
   button.addEventListener("click", async () => {
     const commit = (group.commit || "").slice(0, 12);
-    if (!confirm(`Build pull request #${group.pr} (${commit}) on the runners?\n\nThis runs the pull request's code on our ARM and KVM runners, for this commit only. A new push is held again.`)) return;
+    if (!confirm(`Approve pull request #${group.pr} (${commit}) and build it on the runners?\n\nThis runs the pull request's code on our ARM and KVM runners, for this commit only. A new push needs a new approval.`)) return;
     const show = (message, tone) => {
       view.bumps.set(key, {text: message, tone});
       text.textContent = message;
@@ -3320,17 +3320,17 @@ function forceButton(evaluationId, group, count) {
       button.dataset.fresh = "";
       button.disabled = true;
     };
-    show("Releasing…", "busy");
+    show("Approving…", "busy");
     try {
       const response = await fetch(`/board/evaluations/${evaluationId}/force`, {method: "POST", headers: {"X-Circus-Extras": "force"}});
       if (!response.ok) throw new Error(response.status === 403 ? "not allowed" : `HTTP ${response.status}`);
       const released = (await response.json()).forced;
-      show(released ? `Released ${released}` : "Nothing to release", released ? "done" : "failed");
-      toast(released ? `Released ${released} held build${released === 1 ? "" : "s"} of #${group.pr} onto the runners`
-        : "Nothing was released: the evaluation is superseded, or its repository admits no pull requests", released ? "done" : "info");
+      show(released ? `Approved · ${released} building` : "Nothing to approve", released ? "done" : "failed");
+      toast(released ? `Approved #${group.pr}: ${released} held build${released === 1 ? "" : "s"} now run on the runners`
+        : "Nothing was approved: the evaluation is superseded, or its repository admits no pull requests", released ? "done" : "info");
     } catch (error) {
-      show(`Release failed: ${error.message}`, "failed");
-      toast(`Release failed: ${error.message}`, "failed");
+      show(`Approval failed: ${error.message}`, "failed");
+      toast(`Approval failed: ${error.message}`, "failed");
     }
     setTimeout(() => view.bumps.delete(key), 6000);
   });

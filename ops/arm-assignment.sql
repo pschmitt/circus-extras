@@ -173,7 +173,7 @@ BEGIN
 END;
 $$;
 
--- "Build anyway" on the dashboard: approve one evaluation's pull request for
+-- "Approve and build" on the dashboard: approve one evaluation's pull request for
 -- the commit it built, and reclassify that commit's queued builds in every
 -- jobset of the project. The approval names the commit, so the next push is
 -- held again. Repositories that admit no pull requests at all stay closed.

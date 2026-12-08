@@ -103,7 +103,7 @@ class PRCommentTests(unittest.TestCase):
         self.assertNotIn("/bump", done)
 
 
-    def test_held_pull_request_builds_are_explained_and_offer_build_anyway(self):
+    def test_held_pull_request_builds_are_explained_and_offer_approve_and_build(self):
         evaluation = {"id": str(UUID(int=1)), "status": "completed", "commit_hash": "a" * 40}
         arm = {"status": "pending", "system": "aarch64-linux",
                "required_features": ["circus-extras-block-native-arm", "circus-extras-block-qemu-arm"]}
@@ -112,9 +112,9 @@ class PRCommentTests(unittest.TestCase):
         base = f"https://build.example.com/evaluation/{UUID(int=1)}"
         self.assertIn("**2 builds are held**", body)
         self.assertIn("ARM runners", body)
-        # The callout carries the only Build anyway link; the footer does not repeat it.
+        # The callout carries the only Approve and build link; the footer does not repeat it.
         self.assertEqual(body.count(f"({base}/force)"), 1)
-        self.assertIn(f"> **[▶️ Build anyway]({base}/force)**", body)
+        self.assertIn(f"> **[▶️ Approve and build]({base}/force)**", body)
         # Bumping cannot move held builds: the bump link counts the others only.
         self.assertIn(f"⏫ [Bump 1 queued to front]({base}/bump)", body)
         plain = comment_body(evaluation, builds, "https://ci.example.com")

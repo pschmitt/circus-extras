@@ -235,7 +235,7 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, 
             f"> ⏸️ **{waiting} build{' is' if waiting == 1 else 's are'} held**",
             f"> Pull requests run on the {runners} runners only once approved, and this one is not yet.",
             ">",
-            f"> **[▶️ Build anyway]({detail}/force)**" if dashboard
+            f"> **[▶️ Approve and build]({detail}/force)**" if dashboard
             else "> A maintainer can release this commit's builds on the dashboard.",
         ]
     if not charted or waiting:

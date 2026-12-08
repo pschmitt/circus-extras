@@ -180,7 +180,7 @@ in
       description = ''
         Local database with the Circus Extras worker policy. Lets users who may
         bump release a pull request's held builds onto the ARM and KVM runners
-        for its current commit ("Build anyway"). The dashboard then runs as the
+        for its current commit ("Approve and build"). The dashboard then runs as the
         `circus-extras` system user, which needs a peer role in that database;
         the worker policy grants it the force function. Requires bumpKeyFile.
       '';

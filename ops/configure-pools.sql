@@ -35,7 +35,7 @@ GRANT EXECUTE ON FUNCTION circus_extras_scheduler.approve_pull_request_commit(te
 GRANT EXECUTE ON FUNCTION circus_extras_scheduler.close_pull_request(uuid, integer, timestamptz) TO "circus-extras-github-webhook";
 GRANT EXECUTE ON FUNCTION circus_extras_scheduler.reopen_pull_request(uuid, integer, text, text, timestamptz) TO "circus-extras-github-webhook";
 
--- The dashboard's role, when "Build anyway" is enabled (pullRequestForce).
+-- The dashboard's role, when "Approve and build" is enabled (pullRequestForce).
 DO $$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'circus-extras') THEN

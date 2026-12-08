@@ -428,7 +428,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(502, "Circus is unavailable")
 
     def force(self, evaluation):
-        """Let one pull request commit onto the ARM and KVM runners ("Build anyway")."""
+        """Let one pull request commit onto the ARM and KVM runners ("Approve and build")."""
         if getattr(self.options, "force_database", None) is None:
             self.send_error(404)
             return
