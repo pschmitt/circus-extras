@@ -229,9 +229,12 @@ def comment_body(evaluation, builds, public_url, dashboard=False, jobsets=None, 
     if waiting:
         runners = " and ".join(name for gate, name in (("arm", "ARM"), ("kvm", "KVM")) if gates[gate])
         lines += ([">"] if not charted else []) + [
-            f"> ⏸️ **{waiting} build{' is' if waiting == 1 else 's are'} held**: pull requests run on the"
-            f" {runners} runners only once approved, and this one is not yet. A maintainer can"
-            " release this commit's builds" + (f" with [▶️ Build anyway]({detail}/force)." if dashboard else " on the dashboard."),
+            # GitHub comments keep line breaks, also inside a callout.
+            f"> ⏸️ **{waiting} build{' is' if waiting == 1 else 's are'} held**",
+            f"> Pull requests run on the {runners} runners only once approved, and this one is not yet.",
+            ">",
+            f"> **[▶️ Build anyway]({detail}/force)**" if dashboard
+            else "> A maintainer can release this commit's builds on the dashboard.",
         ]
     if not charted or waiting:
         lines.append("")
