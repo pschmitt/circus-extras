@@ -6,12 +6,13 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import UUID
 
 from circus_extras.github_webhook import (
-    APP_PATH, ApprovalStore, Handler, arm_pr_approval, maintainer_approval, project_for, signature,
+    APP_PATH, MAX_SPOOL_AGE, ApprovalStore, Handler, Spool, arm_pr_approval, maintainer_approval,
+    project_for, signature,
 )
 
 
@@ -22,9 +23,10 @@ SECRET = b"test-webhook-secret"
 class StockCircus:
     url = "http://unused.invalid/api/v1"
 
-    def __init__(self):
+    def __init__(self, failures=()):
         self.opener = self
         self.deliveries = []
+        self.failures = list(failures)
 
     def get(self, path, *, limit, offset):
         assert path == "/projects" and limit == 100
@@ -35,8 +37,12 @@ class StockCircus:
         return {"items": rows[offset : offset + 1], "total": len(rows)}
 
     def open(self, request, *, timeout):
+        if self.failures:
+            raise self.failures.pop(0)
         self.deliveries.append(request)
         return self
+
+    failures = ()
 
     status = 200
 
@@ -149,7 +155,8 @@ class WebhookTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             secret_file = Path(directory) / "secret"
             secret_file.write_bytes(SECRET)
-            handler = partial(Handler, circus=circus, secret_file=secret_file)
+            spool = Spool(Path(directory) / "spool", circus, secret_file)
+            handler = partial(Handler, spool=spool, secret_file=secret_file)
             with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 thread = Thread(target=server.serve_forever)
                 thread.start()
@@ -157,23 +164,68 @@ class WebhookTest(unittest.TestCase):
                     url = f"http://127.0.0.1:{server.server_port}{APP_PATH}"
                     self.assertEqual(self.deliver(url, "opened", signed=False), 401)
                     self.assertEqual(self.deliver(url, "ready_for_review", draft=True), 202)
-                    self.assertEqual(self.deliver(url, "ready_for_review"), 200)
+                    self.assertEqual(self.deliver(url, "ready_for_review"), 202)
                 finally:
                     server.shutdown()
                     thread.join()
+            self.assertEqual(len(spool.pending()), 2)
+            self.assertTrue(spool.drain())
+            self.assertEqual(spool.pending(), [])
 
         delivery, = circus.deliveries
         self.assertEqual(delivery.full_url, f"{circus.url}/webhooks/{PROJECT}/github")
         self.assertEqual(json.loads(delivery.data)["action"], "opened")
         self.assertEqual(delivery.get_header("X-hub-signature-256"), signature(SECRET, delivery.data))
 
+    def test_spool_retries_in_order_while_circus_is_unavailable(self):
+        unavailable = HTTPError("http://circus", 502, "Bad Gateway", {}, None)
+        circus = StockCircus(failures=[unavailable, URLError("refused")])
+        now = [1000.0]
+        with TemporaryDirectory() as directory:
+            secret_file = Path(directory) / "secret"
+            secret_file.write_bytes(SECRET)
+            spool = Spool(Path(directory) / "spool", circus, secret_file, clock=lambda: now[0])
+            for before, after in (("a" * 40, "b" * 40), ("b" * 40, "c" * 40)):
+                spool.add("pull_request", self.payload("synchronize", before=before, after=after))
+            self.assertFalse(spool.drain())
+            self.assertFalse(spool.drain())
+            self.assertEqual(len(spool.pending()), 2)
+            # A restarted router picks the spool up where the last one stopped.
+            spool = Spool(spool.directory, circus, secret_file, clock=lambda: now[0])
+            self.assertTrue(spool.drain())
+            self.assertEqual(spool.pending(), [])
+        self.assertEqual(
+            [json.loads(delivery.data)["before"] for delivery in circus.deliveries], ["a" * 40, "b" * 40],
+        )
+
+    def test_spool_drops_rejected_and_expired_deliveries(self):
+        rejected = HTTPError("http://circus", 400, "Bad Request", {}, None)
+        circus = StockCircus(failures=[rejected])
+        now = [1000.0]
+        with TemporaryDirectory() as directory:
+            secret_file = Path(directory) / "secret"
+            secret_file.write_bytes(SECRET)
+            spool = Spool(Path(directory) / "spool", circus, secret_file, clock=lambda: now[0])
+            spool.add("pull_request", self.payload("synchronize"))
+            self.assertTrue(spool.drain())
+            spool.add("pull_request", self.payload("synchronize"))
+            now[0] += MAX_SPOOL_AGE + 1
+            self.assertTrue(spool.drain())
+            self.assertEqual(spool.pending(), [])
+        self.assertEqual(circus.deliveries, [])
+
     @staticmethod
-    def deliver(url, action, *, signed=True, draft=False):
-        body = json.dumps({
+    def payload(action, *, draft=False, **extra):
+        return json.dumps({
             "repository": {"full_name": "owner/repo"},
             "pull_request": {"draft": draft},
             "action": action,
+            **extra,
         }).encode()
+
+    @staticmethod
+    def deliver(url, action, *, signed=True, draft=False):
+        body = WebhookTest.payload(action, draft=draft)
         request = Request(url, data=body, headers={
             "X-GitHub-Event": "pull_request",
             "X-Hub-Signature-256": signature(SECRET, body) if signed else "invalid",

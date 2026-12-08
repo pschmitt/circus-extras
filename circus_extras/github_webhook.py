@@ -1,4 +1,12 @@
-"""Route GitHub App deliveries to Circus's project webhook endpoints."""
+"""Route GitHub App deliveries to Circus's project webhook endpoints.
+
+Push and pull request deliveries are spooled to disk and forwarded to Circus
+one at a time, in the order GitHub sent them, retrying while Circus is
+unavailable. GitHub never redelivers a failed delivery on its own, and Circus
+only accepts a pull request push whose "before" commit is the last one it saw
+for a latest-only jobset: a single lost push left those jobsets ignoring every
+later push of that pull request.
+"""
 
 from argparse import ArgumentParser
 from datetime import datetime
@@ -6,13 +14,16 @@ from functools import partial
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 from pathlib import Path
 import re
 import subprocess
+from threading import Event, Thread
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .api import Circus
 
@@ -21,6 +32,10 @@ APP_PATH = "/api/v1/webhooks/github"
 MAX_BODY = 2 * 1024 * 1024
 MAINTAINER_EVENTS = {"pull_request_review", "workflow_run"}
 SLUG = re.compile(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+")
+# Deliveries Circus still has not accepted after this long are dropped.
+MAX_SPOOL_AGE = 24 * 3600
+MAX_RETRY_DELAY = 60
+LOG = logging.getLogger(__name__)
 
 
 def signature(secret, body):
@@ -206,9 +221,111 @@ class ApprovalStore:
         )
 
 
-class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, circus, secret_file, approval_store=None, **kwargs):
+class Spool:
+    """Durable FIFO of signed push and pull request deliveries for Circus."""
+
+    def __init__(self, directory, circus, secret_file, approval_store=None, clock=time.time, sleep=None):
+        self.directory = directory
         self.circus = circus
+        self.secret_file = secret_file
+        self.approval_store = approval_store
+        self.clock = clock
+        self.wake = Event()
+        self.sleep = sleep or self.wake.wait
+        self.directory.mkdir(parents=True, exist_ok=True)
+
+    def add(self, event, body):
+        name = f"{time.time_ns():020d}-{uuid4().hex}.json"
+        temporary = self.directory / f".{name}"
+        temporary.write_text(json.dumps({"event": event, "received": self.clock(), "body": body.decode()}))
+        temporary.rename(self.directory / name)
+        self.wake.set()
+
+    def pending(self):
+        return sorted(path for path in self.directory.glob("*.json") if not path.name.startswith("."))
+
+    def drain(self):
+        """Forward spooled deliveries in order; False when Circus should be retried later."""
+        for path in self.pending():
+            try:
+                item = json.loads(path.read_text())
+                event, received, body = item["event"], item["received"], item["body"].encode()
+            except (OSError, ValueError, KeyError, TypeError, UnicodeError):
+                LOG.warning("Dropping unreadable spooled delivery %s", path.name)
+                path.unlink(missing_ok=True)
+                continue
+            if self.clock() - received > MAX_SPOOL_AGE:
+                LOG.warning("Dropping %s delivery %s: Circus did not accept it within %ss", event, path.name, MAX_SPOOL_AGE)
+                path.unlink(missing_ok=True)
+                continue
+            try:
+                self.forward(event, body)
+            except HTTPError as error:
+                error.close()
+                if error.code < 500:
+                    LOG.warning("Circus rejected %s delivery %s with HTTP %s; dropping it", event, path.name, error.code)
+                    path.unlink(missing_ok=True)
+                    continue
+                LOG.info("Circus answered HTTP %s; retrying %s delivery %s", error.code, event, path.name)
+                return False
+            except (KeyError, ValueError, TypeError) as error:
+                LOG.warning("Dropping malformed %s delivery %s: %s", event, path.name, error)
+                path.unlink(missing_ok=True)
+                continue
+            except (URLError, OSError, subprocess.SubprocessError) as error:
+                LOG.info("Circus unavailable (%s); retrying %s delivery %s", error, event, path.name)
+                return False
+            path.unlink(missing_ok=True)
+        return True
+
+    def forward(self, event, body):
+        payload = json.loads(body)
+        slug = payload["repository"]["full_name"]
+        if not SLUG.fullmatch(slug):
+            raise ValueError("Invalid GitHub repository")
+        project = project_for(self.circus, slug.casefold())
+        if project is None:
+            return
+        if event == "pull_request" and self.approval_store is not None:
+            self.approval_store.record(payload, slug.casefold(), project)
+        if event == "pull_request" and payload.get("action") == "ready_for_review":
+            if not isinstance(payload.get("pull_request"), dict) or payload["pull_request"].get("draft") is not False:
+                return
+            payload["action"] = "opened"
+            body = json.dumps(payload).encode()
+        secret = self.secret_file.read_bytes().strip()
+        request = Request(
+            f"{self.circus.url}/webhooks/{project}/github",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-GitHub-Event": event,
+                "X-Hub-Signature-256": signature(secret, body),
+            },
+        )
+        with self.circus.opener.open(request, timeout=15) as response:
+            response.read(8192)
+
+    def run(self):
+        delay = 1
+        while True:
+            self.wake.clear()
+            try:
+                drained = self.drain()
+            except Exception:  # noqa: BLE001 - the forwarder must outlive any one delivery
+                LOG.exception("Webhook spool forwarder failed")
+                drained = False
+            if drained:
+                delay = 1
+                self.wake.wait()
+            else:
+                self.sleep(delay)
+                delay = min(delay * 2, MAX_RETRY_DELAY)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def __init__(self, *args, spool, secret_file, approval_store=None, **kwargs):
+        self.spool = spool
         self.secret_file = secret_file
         self.approval_store = approval_store
         args[0].settimeout(15)
@@ -259,36 +376,13 @@ class Handler(BaseHTTPRequestHandler):
                 slug = payload["repository"]["full_name"]
                 if not SLUG.fullmatch(slug):
                     raise ValueError("Invalid GitHub repository")
+                body.decode()
             except (KeyError, ValueError, TypeError):
                 self.respond(400)
                 return
-            project = project_for(self.circus, slug.casefold())
-            if project is None:
-                self.respond(202)
-                return
-            if event == "pull_request" and self.approval_store is not None:
-                self.approval_store.record(payload, slug.casefold(), project)
-            if event == "pull_request" and payload.get("action") == "ready_for_review":
-                if not isinstance(payload.get("pull_request"), dict) or payload["pull_request"].get("draft") is not False:
-                    self.respond(202)
-                    return
-                payload["action"] = "opened"
-                body = json.dumps(payload).encode()
-            request = Request(
-                f"{self.circus.url}/webhooks/{project}/github",
-                data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-GitHub-Event": event,
-                    "X-Hub-Signature-256": signature(secret, body),
-                },
-            )
-            with self.circus.opener.open(request, timeout=15) as response:
-                self.respond(response.status, response.read(8192))
-        except HTTPError as error:
-            error.close()
-            self.respond(502)
-        except (URLError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            self.spool.add(event, body)
+            self.respond(202)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             self.respond(502)
 
 
@@ -301,14 +395,21 @@ def main():
     parser.add_argument("--approval-author-file", type=Path)
     parser.add_argument("--psql", default="psql")
     parser.add_argument("--port", type=int, default=8902)
+    parser.add_argument("--spool-dir", type=Path, required=True)
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
     if bool(args.approval_database) != bool(args.approval_author_file):
         parser.error("PR admission requires both a local approval database and an author allowlist")
     approval_store = None
     if args.approval_database:
         approval_store = ApprovalStore(args.approval_database, args.approval_author_file, args.psql)
+    spool = Spool(
+        args.spool_dir, Circus(args.circus_url, args.api_key_file),
+        args.webhook_secret_file, approval_store,
+    )
+    Thread(target=spool.run, daemon=True, name="spool").start()
     handler = partial(
-        Handler, circus=Circus(args.circus_url, args.api_key_file),
+        Handler, spool=spool,
         secret_file=args.webhook_secret_file,
         approval_store=approval_store,
     )

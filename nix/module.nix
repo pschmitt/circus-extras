@@ -640,6 +640,9 @@ in
                 User = webhookUser;
               }
               // {
+                # Deliveries Circus has not accepted yet survive restarts here.
+                StateDirectory = "circus-extras-github-webhook";
+                StateDirectoryMode = "0700";
                 LoadCredential =
                   credentials
                   ++ [ "webhook:${webhook.secretFile}" ]
@@ -655,6 +658,8 @@ in
                     "%d/api"
                     "--webhook-secret-file"
                     "%d/webhook"
+                    "--spool-dir"
+                    "%S/circus-extras-github-webhook"
                   ]
                   ++ lib.optionals (webhook.approvalAuthorFile != null) [
                     "--approval-database"
