@@ -216,7 +216,7 @@ class PriorityNudgerTests(TestCase):
         self.assertEqual(sorted(self.bumped), sorted(b["id"] for b in self.api.rows))
 
 
-class BumperTests(unittest.TestCase):
+class BumperTests(TestCase):
     def test_a_build_that_left_the_queue_is_skipped(self):
         from io import BytesIO
         from types import SimpleNamespace
