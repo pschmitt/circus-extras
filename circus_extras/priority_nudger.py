@@ -32,6 +32,7 @@ from uuid import UUID
 from .api import Circus, skip_while_circus_down
 
 
+REFUSED = {400, 404, 409, 422}  # bump refused: the build is no longer queued
 LOG = logging.getLogger(__name__)
 X86 = "x86_64-linux"
 # Kept this long so a build or evaluation is never looked at twice.
@@ -262,10 +263,8 @@ def nudge(circus, inventory, bump, state, *, psi_threshold=60, cap=32, scan_limi
     return changed
 
 
-def run(circus, inventory, writer, state_dir, psi_threshold):
-    token = writer.key_file.read_text().strip()
-    if not token:
-        raise ValueError("Missing priority API key")
+def bumper(writer, token):
+    """bump(build_id) through the priority API; a build that left the queue is skipped."""
 
     def bump(build_id):
         request = Request(
@@ -273,8 +272,26 @@ def run(circus, inventory, writer, state_dir, psi_threshold):
             headers={"Authorization": f"Bearer {token}"},
             method="POST",
         )
-        with writer.opener.open(request, timeout=10):
-            pass
+        try:
+            with writer.opener.open(request, timeout=10):
+                pass
+        except HTTPError as error:
+            # Circus refuses builds that left the queue since they were read
+            # (most often: a worker just took them). Nothing to lift then.
+            error.close()
+            if error.code not in REFUSED:
+                raise
+            LOG.debug("Build %s left the queue before its bump (HTTP %d)", build_id, error.code)
+
+    return bump
+
+
+def run(circus, inventory, writer, state_dir, psi_threshold):
+    token = writer.key_file.read_text().strip()
+    if not token:
+        raise ValueError("Missing priority API key")
+
+    bump = bumper(writer, token)
 
     state = sqlite3.connect(state_dir / "attempts.sqlite3")
     try:

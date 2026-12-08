@@ -214,3 +214,26 @@ class PriorityNudgerTests(TestCase):
         # Past the long threshold the rest follow, each exactly once.
         self.assertEqual(prefer_branches(self.api, self.bumped.append, self.state, now=FRESH + 31 * 60), 4)
         self.assertEqual(sorted(self.bumped), sorted(b["id"] for b in self.api.rows))
+
+
+class BumperTests(unittest.TestCase):
+    def test_a_build_that_left_the_queue_is_skipped(self):
+        from io import BytesIO
+        from types import SimpleNamespace
+        from urllib.error import HTTPError
+
+        from circus_extras.priority_nudger import bumper
+
+        codes = []
+
+        class Opener:
+            def open(self, request, timeout):
+                raise HTTPError(request.full_url, codes.pop(0), "refused", {}, BytesIO())
+
+        bump = bumper(SimpleNamespace(url="http://circus/api/v1", opener=Opener()), "token")
+        codes.append(400)
+        bump("b1")  # a worker took it meanwhile: no error
+        codes.append(500)
+        with self.assertRaises(HTTPError) as caught:
+            bump("b1")
+        caught.exception.close()
