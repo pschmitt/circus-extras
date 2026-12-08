@@ -150,6 +150,12 @@ class BoardTests(unittest.TestCase):
         board = Board(circus)
         data = board.snapshot()
         self.assertEqual(data["totals"]["success_rate"], 78)
+        self.assertEqual(data["totals"]["held"], 0)
+        # Held builds count across Circus, not only in the listed evaluations.
+        circus.builds["old"] = [dict(build("h1", "pending"), system="aarch64-linux",
+                                     required_features=["circus-extras-block-native-arm"])]
+        board.held_counts.clear()
+        self.assertEqual(board.held_total(None), 1)
         self.assertEqual(data["workers"][0]["jobs"], 1)
         first = data["evaluations"][0]
         self.assertEqual((first["project"], first["branch"], first["result"]), ("demo", "main", "run"))

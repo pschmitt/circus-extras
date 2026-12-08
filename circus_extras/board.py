@@ -22,6 +22,7 @@ HISTORY_SCAN = 150
 MAX_JOBS = 600
 JOBSET_TTL = 300
 HISTORY_TTL = 60
+HELD_SCAN = 2000   # queued builds checked for held ones
 OVERVIEW_TTL = 5    # seconds one Circus overview serves every viewer of its kind
 QUICK_TTL = 60      # seconds an overview may be old for the first frame, which the next replaces
 ROLE_TTL = 30       # seconds a session's role is trusted before asking Circus again
@@ -234,6 +235,7 @@ class Board:
         self.roles = {}                                      # session cookie -> (time, admin?)
         self.computing_history = Lock()
         self.progress = {}                                   # evaluation id -> [[time, done, total], ...]
+        self.held_counts = {}                                # admin? -> (time, held builds)
 
     def admin(self, cookie):
         """Whether the session belongs to an admin; raises when Circus rejects it.
@@ -280,6 +282,18 @@ class Board:
             with self.lock:
                 self.overviews[admin] = (monotonic(), overview)
             return overview
+
+    def held_total(self, cookie):
+        """Queued builds across Circus that wait for pull request approval, not a worker."""
+        admin = self.admin(cookie)
+        with self.lock:
+            cached = self.held_counts.get(admin)
+        if cached and monotonic() - cached[0] < OVERVIEW_TTL:
+            return cached[1]
+        count = sum(bool(held(row)) for row in self.page("/builds", cookie, HELD_SCAN, status="pending"))
+        with self.lock:
+            self.held_counts[admin] = (monotonic(), count)
+        return count
 
     def page(self, path, cookie, limit, **params):
         rows = []
@@ -732,6 +746,7 @@ class Board:
                 "failed": overview["failed_builds"],
                 "running": overview["running_builds"],
                 "queued": overview["pending_builds"],
+                "held": self.held_total(cookie),
                 "success_rate": round(100 * overview["completed_builds"] / finished) if finished > 0 else None,
                 "skipped": skipped,
                 "ran_rate": round(1000 * overview["completed_builds"] / ran) / 10 if ran else None,

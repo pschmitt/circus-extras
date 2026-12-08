@@ -64,6 +64,8 @@ const view = {
   evalBump: false,        // #eval/<id>/queued/bump: bump the queued builds once (a PR comment's bump link)
   evalForce: false,       // #eval/<id>/queued/force: point at "Build anyway" (a PR comment's link); never clicks it
   jobsFilter: null,       // jobs across Circus in one state (from the totals)
+  jobFacets: {},          // jobs list narrowed by status, project, jobset, system
+  jobFacetsState: null,   // the jobs tab the status facet belongs to
   jobList: null,          // {state, total, shown, jobs: [{job, evaluation}]}
   detail: null,           // {id, evaluations, effects, at} fetched for evaluations not on the board
   selected: null,         // build id picked by the viewer
@@ -631,6 +633,11 @@ function successToggle() {
 }
 
 // Queued builds of recent pull requests that wait for approval, not for a worker.
+// Held builds across Circus; older dashboards only know those of the listed evaluations.
+function heldNow(totals) {
+  return totals?.held ?? heldTotal();
+}
+
 function heldTotal() {
   return (view.data?.evaluations || []).reduce((sum, row) => sum + (row.counts?.held || 0), 0);
 }
@@ -643,7 +650,7 @@ function renderTotals(totals) {
     ["Failed", fmt(totals.failed), totals.total ? `${(100 * totals.failed / totals.total).toFixed(2)}% of all builds` : "", "fail"],
     ["Running", fmt(totals.running), view.data?.workers_complete && view.data.workers?.length ? poolSummary(view.data.workers)
       : `${totals.workers_online}/${totals.workers_total} workers online`, "run"],
-    ["Queued", fmt(totals.queued), heldTotal() ? `pending now · ${fmt(heldTotal())} held for approval` : "pending now"],
+    ["Queued", fmt(totals.queued), heldNow(totals) ? `pending now · ${fmt(heldNow(totals))} held for approval` : "pending now"],
     successTile(totals, finished),
   ];
   const targets = {"Total builds": "#", Failed: "#jobs/fail", Running: "#jobs/run", Queued: "#jobs/queued", Succeeded: "#jobs/ok"};
@@ -1867,11 +1874,81 @@ async function loadJobs(state) {
   render();
 }
 
+// The jobs list can be narrowed by these; the choices and their counts come
+// from the loaded jobs, each counted with the other facets applied.
+const JOB_FACETS = [
+  ["status", entry => jobStatusKey(entry.job)],
+  ["project", entry => entry.evaluation.project || ""],
+  ["jobset", entry => entry.evaluation.jobset || ""],
+  ["system", entry => entry.job.system || ""],
+];
+
+function jobStatusKey(job) {
+  return job.held && job.state === "queued" ? "held" : job.status || "";
+}
+
+function jobStatusName(key) {
+  if (key === "held") return "held for approval";
+  if (key === "pending") return "waiting for a worker";
+  return key.replaceAll("_", " ");
+}
+
+function facetMatch(entry, except) {
+  return JOB_FACETS.every(([key, value]) => key === except || !view.jobFacets[key] || value(entry) === view.jobFacets[key]);
+}
+
+function jobFacetBar(rows) {
+  const bar = el("div", "job-facets");
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Filter jobs");
+  for (const [key, value] of JOB_FACETS) {
+    const counts = new Map();
+    for (const entry of rows) {
+      if (!facetMatch(entry, key)) continue;
+      const found = value(entry);
+      if (found) counts.set(found, (counts.get(found) || 0) + 1);
+    }
+    const chosen = view.jobFacets[key];
+    if (chosen && !counts.has(chosen)) counts.set(chosen, 0);
+    if (counts.size < 2 && !chosen) continue;  // nothing to choose between
+    const select = el("select");
+    select.dataset.facet = key;
+    select.setAttribute("aria-label", `Filter by ${key}`);
+    select.append(new Option(`any ${key}`, ""));
+    const named = found => key === "status" ? jobStatusName(found) : found;
+    for (const [found, count] of [...counts].sort((a, b) => named(a[0]).localeCompare(named(b[0]), undefined, {numeric: true}))) {
+      select.append(new Option(`${named(found)} (${fmt(count)})`, found));
+    }
+    select.value = chosen || "";
+    if (chosen) select.dataset.active = "true";
+    select.addEventListener("change", () => {
+      view.jobFacets[key] = select.value || null;
+      render();
+    });
+    bar.append(select);
+  }
+  if (Object.values(view.jobFacets).some(Boolean)) {
+    const clear = el("button", "facet-clear", "clear filters");
+    clear.type = "button";
+    clear.addEventListener("click", () => {
+      view.jobFacets = {};
+      render();
+    });
+    bar.append(clear);
+  }
+  return bar;
+}
+
 function renderJobs() {
   const filter = JOB_TABS.some(([key]) => key === view.jobsFilter) ? view.jobsFilter : "run";
   const totals = view.data?.totals || {};
   const counts = {fail: totals.failed, run: totals.running, queued: totals.queued, ok: totals.succeeded};
   const label = JOB_TABS.find(([key]) => key === filter)[1];
+  // Statuses differ per tab; the other facets carry over.
+  if (view.jobFacetsState !== filter) {
+    view.jobFacets = {...view.jobFacets, status: null};
+    view.jobFacetsState = filter;
+  }
   loadJobs(filter);
   const listing = view.jobList?.state === filter ? view.jobList : null;
   $("#evals-title").replaceChildren("Jobs ", el("span", "muted", `· ${label} · across Circus`));
@@ -1879,23 +1956,45 @@ function renderJobs() {
   tabs.setAttribute("aria-label", "Jobs by state");
   for (const [key, name] of JOB_TABS) {
     const tab = link(`#jobs/${key}`, "filter", `${name} `, el("b", null, fmt(counts[key])));
+    if (key === "queued" && heldNow(totals)) {
+      const held = el("span", "tab-held", ` · ${fmt(heldNow(totals))} held`);
+      held.title = "Held for approval: pull requests run on the ARM/KVM runners only once approved";
+      tab.append(held);
+    }
     tab.dataset.state = key;
     if (key === filter) tab.setAttribute("aria-current", "true");
     tabs.append(tab);
   }
   const target = currentTarget();
   const list = el("div", "job-list");
-  const rows = listing?.jobs || [];
+  const loaded = listing?.jobs || [];
+  const rows = loaded.filter(entry => facetMatch(entry));
   for (const {job, evaluation} of rows) list.append(jobRow(job, evaluation, true, target, true));
-  if (!listing || (listing.loading && !rows.length)) list.append(el("p", "empty", "Loading…"));
+  if (!listing || (listing.loading && !loaded.length)) list.append(el("p", "empty", "Loading…"));
   else if (listing.error) list.append(el("p", "empty", "The job list is unavailable right now."));
-  else if (!rows.length) list.append(el("p", "empty", `No ${label} jobs.`));
-  const parts = [link("#", "back", "← all evaluations"), tabs];
+  else if (!loaded.length) list.append(el("p", "empty", `No ${label} jobs.`));
+  else if (!rows.length) list.append(el("p", "empty", `No ${label} jobs match these filters.`));
+  // A live update must not close a filter menu the viewer has open: keep that bar.
+  const container = $("#evals");
+  const open = container.querySelector(".job-facets");
+  const keep = open?.contains(document.activeElement) ? open : null;
+  const facets = keep || jobFacetBar(loaded);
+  const before = [link("#", "back", "← all evaluations"), tabs];
+  const after = [];
   if (listing && listing.total > listing.shown) {
-    parts.push(el("p", "list-note", `Showing the newest ${fmt(listing.shown)} of ${fmt(listing.total)} ${label} jobs.`));
+    after.push(el("p", "list-note", `Showing the newest ${fmt(listing.shown)} of ${fmt(listing.total)} ${label} jobs`
+      + (rows.length < loaded.length ? `, ${fmt(rows.length)} of them match.` : ".")));
+  } else if (rows.length < loaded.length) {
+    after.push(el("p", "list-note", `${fmt(rows.length)} of ${fmt(loaded.length)} ${label} jobs match.`));
   }
-  parts.push(list);
-  $("#evals").replaceChildren(...parts);
+  after.push(list);
+  if (!keep) {
+    container.replaceChildren(...before, facets, ...after);
+    return;
+  }
+  for (const child of [...container.children]) if (child !== keep) child.remove();
+  keep.before(...before);
+  keep.after(...after);
 }
 
 function workerOffline(worker) {

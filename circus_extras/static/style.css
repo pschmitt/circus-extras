@@ -491,6 +491,14 @@ a.repo-name:hover { color: var(--ink-strong); text-decoration: underline; }
 .repo-filter input::placeholder { color: var(--faint); }
 .repo-filter input:focus { outline: none; border-color: var(--run); box-shadow: 0 0 0 2px rgba(76, 141, 255, .18); }
 @media (max-width: 760px) { .repo-filter { flex: 1 1 100%; } .repo-filter input { font-size: 16px; } }
+.job-facets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; }
+.job-facets select { font: 0.75rem var(--sans); color: var(--muted); background: var(--raised); border: 1px solid #2c2f36; border-radius: 6px; padding: 4px 8px; max-width: 16rem; }
+.job-facets select[data-active] { color: var(--ink); border-color: var(--run); }
+.job-facets select:focus-visible { outline: none; border-color: var(--run); box-shadow: 0 0 0 2px rgba(76, 141, 255, .18); }
+.facet-clear { font-size: 0.75rem; color: var(--faint); background: none; border: 0; padding: 4px; text-decoration: underline; text-underline-offset: 2px; }
+.facet-clear:hover { color: var(--ink); }
+.filter .tab-held { color: var(--warn); font-size: 0.75rem; }
+@media (max-width: 760px) { .job-facets select { font-size: 16px; flex: 1 1 40%; max-width: none; } }
 .sort select { font: 0.75rem var(--sans); color: var(--ink); background: var(--raised); border: 1px solid #2c2f36; border-radius: 6px; padding: 4px 8px; }
 
 .load-more { display: flex; justify-content: center; padding: 4px 0 8px; }
