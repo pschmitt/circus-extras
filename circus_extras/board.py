@@ -20,6 +20,8 @@ HISTORY = 10
 # are fetched. (Circus marks finished evaluations superseded too; those count.)
 HISTORY_SCAN = 150
 MAX_JOBS = 600
+SIBLING_SCAN = 1000  # evaluations read back per jobset for a commit's siblings
+SIBLING_SLACK = 86400  # seconds a sibling evaluation may be older than the one asked for
 JOBSET_TTL = 300
 HISTORY_TTL = 60
 HELD_SCAN = 2000   # queued builds checked for held ones
@@ -481,6 +483,32 @@ class Board:
             self.history = {key: (monotonic(), repos)}
         return repos
 
+    def sibling_evaluation(self, row, jobset_id, cookie=None):
+        """The newest evaluation of row's commit and pull request in another jobset, or None.
+
+        Circus cannot filter evaluations by commit and lists them newest
+        first, so read back page by page. A busy repository soon pushes an
+        older pull request's evaluations past any fixed window; the jobsets of
+        one push are evaluated within minutes of each other, so stop once the
+        rows are a day older than row (or after SIBLING_SCAN rows).
+        """
+        start = timestamp(row.get("evaluation_time"))
+        cutoff = None if start is None else start - SIBLING_SLACK
+        offset = 0
+        while offset < SIBLING_SCAN:
+            page = self.circus.get("/evaluations", cookie=cookie, jobset_id=jobset_id, offset=offset, limit=100)
+            items = page["items"]
+            for other in items:
+                if other["commit_hash"] == row["commit_hash"] and other.get("pr_number") == row.get("pr_number"):
+                    return other
+                when = timestamp(other.get("evaluation_time"))
+                if cutoff is not None and when is not None and when < cutoff:
+                    return None
+            offset += len(items)
+            if not items or offset >= page["total"]:
+                return None
+        return None
+
     def evaluation_detail(self, evaluation_id, cookie=None):
         """An evaluation and its sibling jobsets' evaluations of the same commit."""
         row = self.circus.get(f"/evaluations/{evaluation_id}", cookie=cookie)
@@ -494,9 +522,9 @@ class Board:
         for jobset_id, owner in jobsets.items():
             if jobset_id == row["jobset_id"] or owner["project_id"] != project:
                 continue
-            siblings = self.circus.get("/evaluations", cookie=cookie, jobset_id=jobset_id, limit=30)["items"]
-            rows.extend(other for other in siblings
-                        if other["commit_hash"] == row["commit_hash"] and other.get("pr_number") == row.get("pr_number"))
+            sibling = self.sibling_evaluation(row, jobset_id, cookie)
+            if sibling is not None:
+                rows.append(sibling)
         return [self.evaluation(other, jobsets, cookie) for other in rows]
 
     def pull_request_evaluations(self, evaluation_id):
@@ -513,9 +541,7 @@ class Board:
         for jobset_id, owner in jobsets.items():
             if jobset_id == row["jobset_id"] or owner["project_id"] != project:
                 continue
-            siblings = self.circus.get("/evaluations", jobset_id=jobset_id, limit=30)["items"]
-            sibling = next((other for other in siblings if other["commit_hash"] == row["commit_hash"]
-                            and other.get("pr_number") == row.get("pr_number")), None)
+            sibling = self.sibling_evaluation(row, jobset_id)
             if sibling is not None:
                 rows.append((sibling, owner["jobset"]))
         return rows

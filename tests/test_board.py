@@ -199,6 +199,38 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(sorted(row["jobset"] for row in detail), ["main", "main-arm"])
 
 
+    def test_sibling_jobsets_are_found_past_newer_evaluations(self):
+        # A busy repository evaluates other commits after this one; its sibling
+        # must still be found, by reading further back, and the search must
+        # stop once the rows are much older than the evaluation asked for.
+        circus = BoardCircus()
+        arm = "33333333-3333-3333-3333-333333333333"
+        original = circus.get
+
+        def get(path, cookie=None, **params):
+            if path == f"/projects/{PROJECT}/jobsets":
+                return {"items": [{"id": JOBSET, "name": "x86_64"}, {"id": arm, "name": "aarch64"}], "total": 2}
+            return original(path, cookie=cookie, **params)
+
+        circus.get = get
+        main = evaluation("m", time="2026-12-07T02:05:58Z", pr=216)
+        newer = [dict(evaluation(f"{index:02d}", time="2026-12-08T10:00:00Z", pr=300 + index), jobset_id=arm)
+                 for index in range(150)]
+        sibling = dict(evaluation("n", time="2026-12-07T02:05:58Z", pr=216), jobset_id=arm, commit_hash=main["commit_hash"])
+        circus.evaluations = [main, *newer, sibling]
+        circus.builds = {"m": [], "n": []}
+        board = Board(circus)
+        rows = board.pull_request_evaluations("m")
+        self.assertEqual(sorted(name for _, name in rows), ["aarch64", "x86_64"])
+        self.assertEqual(sorted(row["jobset"] for row in board.evaluation_detail("m")), ["aarch64", "x86_64"])
+
+        circus.calls.clear()
+        old = [dict(evaluation(f"o{index:02d}", time="2026-12-01T00:00:00Z"), jobset_id=arm) for index in range(300)]
+        circus.evaluations = [main, *newer, *old]
+        self.assertEqual([name for _, name in board.pull_request_evaluations("m")], ["x86_64"])
+        pages = [params for path, params in circus.calls if path == "/evaluations"]
+        self.assertEqual([page["offset"] for page in pages], [0, 100])
+
     def test_cached_build_borrows_the_log_of_the_build_that_produced_it(self):
         circus = BoardCircus()
         cached = dict(build("new", "succeeded", name="pkg"), drv_path="/nix/store/a.drv", log_path=None)
