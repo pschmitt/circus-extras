@@ -32,7 +32,7 @@ PARTS = (
 WIDTH = 400
 # Bump when the drawing changes: it is part of the image URLs, so GitHub's
 # image proxy, which caches by URL, fetches the new drawing.
-LAYOUT = 3
+LAYOUT = 4
 NAME_WIDTH = 112
 COUNT_WIDTH = 60
 # Text colours of GitHub's light and dark themes. Inside an <img> the SVG's
