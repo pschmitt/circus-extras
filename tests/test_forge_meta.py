@@ -112,6 +112,19 @@ class LogoTests(unittest.TestCase):
         # All locations are asked at once; the cached answer asks none again.
         self.assertEqual(len(github.calls), 6)
 
+    def test_found_logos_are_listed_with_a_version(self):
+        from circus_extras.forge_meta import LOGO_VERSIONS
+        LOGO_VERSIONS.clear()
+        ForgeMeta(FakeGitHub({"assets/logo.svg": b"<svg/>"})).logo("O/Logo")
+        ForgeMeta(FakeGitHub({})).logo("o/none")
+        self.assertEqual(set(LOGO_VERSIONS), {"o/logo"})
+        self.assertEqual(len(LOGO_VERSIONS["o/logo"]), 12)
+        # A changed logo gets a new version.
+        before = LOGO_VERSIONS["o/logo"]
+        ForgeMeta(FakeGitHub({"assets/logo.svg": b"<svg id='new'/>"})).logo("o/logo")
+        self.assertNotEqual(LOGO_VERSIONS["o/logo"], before)
+        LOGO_VERSIONS.clear()
+
     def test_logo_survives_a_restart_on_disk(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as directory:

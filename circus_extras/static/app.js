@@ -225,10 +225,16 @@ try {
 } catch { /* nothing remembered */ }
 
 function logoMissing(slug) {
+  // The server knows this repository has a logo: whatever this browser remembers is stale.
+  if (logoVersion(slug)) return false;
   const state = logoState.get(slug);
   if (typeof state !== "number") return false;
   // A failure seen in this page is retried after a few minutes; a remembered one after hours.
   return Date.now() - state < (state < pageStart ? LOGO_FORGET : LOGO_RETRY);
+}
+
+function logoVersion(slug) {
+  return (view.data?.logos || {})[slug.toLowerCase()] || "";
 }
 
 function rememberMissingLogos() {
@@ -246,7 +252,9 @@ function repoLogo(repo, size = "") {
   image.alt = "";
   image.decoding = "async";
   image.loading = "lazy";
-  image.src = `/board/logo?repo=${encodeURIComponent(slug)}`;
+  const version = logoVersion(slug);
+  // The version makes a changed logo a new address, past the browser's six-hour cache.
+  image.src = `/board/logo?repo=${encodeURIComponent(slug)}${version ? `&v=${version}` : ""}`;
   if (logoState.get(slug) === "ok") node.classList.add("has-logo");
   image.addEventListener("load", () => {
     const remembered = typeof logoState.get(slug) === "number";

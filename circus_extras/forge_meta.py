@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 from pathlib import Path
 import posixpath
@@ -29,6 +30,11 @@ LOGO_LIMIT = 512 * 1024
 LOGO_HOPS = 4       # symlinks followed from one logo path
 LOGO_DISK_TTL = 24 * 3600      # a found logo on disk is reused this long
 LOGO_DISK_MISSING = 6 * 3600   # and a repository without one
+
+# slug -> short hash of its logo, for every repository whose logo was found. The
+# dashboard gets this with the board data, so a page that remembered a missing logo
+# asks again once one exists, and a changed logo gets a new address.
+LOGO_VERSIONS = {}
 
 
 def image_type(body):
@@ -194,12 +200,12 @@ class ForgeMeta:
         def fetch():
             stored = self.stored_logo(slug)
             if stored is not None:
-                return stored or None
+                return note_logo(slug, stored or None)
             with ThreadPoolExecutor(max_workers=len(LOGO_PATHS)) as pool:
                 results = list(pool.map(lambda path: self.image(slug, path), LOGO_PATHS))
             found = next((result for result in results if result), None)
             self.store_logo(slug, found)
-            return found
+            return note_logo(slug, found)
         return self.cached(("logo", slug), LOGO_TTL, fetch, missing=LOGO_TTL)
 
     def logo_files(self, slug):
@@ -259,3 +265,12 @@ class ForgeMeta:
     def pull(self, slug, number):
         return self.cached(("pull", slug, number), PULL_TTL,
                            lambda: pull_details(self.github.request(slug, f"pulls/{number}")))
+
+
+def note_logo(slug, found):
+    """Record whether a repository has a logo (see LOGO_VERSIONS) and pass the answer on."""
+    if found:
+        LOGO_VERSIONS[slug.lower()] = sha256(found[1]).hexdigest()[:12]
+    else:
+        LOGO_VERSIONS.pop(slug.lower(), None)
+    return found

@@ -21,7 +21,7 @@ from .evaluation_chart import Charts
 from . import board as board_module
 from .board import Board, decompress_log
 from .bump import BOOSTS, build_to_front, evaluation_to_front, may_bump
-from .forge_meta import BRANCH, SHA, SLUG, ForgeMeta, github_slug
+from .forge_meta import BRANCH, LOGO_VERSIONS, SHA, SLUG, ForgeMeta, github_slug
 from .github import GitHub
 from .native_capacity import worker_pool
 
@@ -463,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
         data["effects"] = {snapshot["commit"]: snapshot["effects"] for snapshot in runs}
         data["effect_runs"] = runs
         data["effect_repos"] = effect_repositories(everything)
+        data["logos"] = dict(LOGO_VERSIONS)
         return data
 
     def known_repositories(self):
