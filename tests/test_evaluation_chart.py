@@ -29,11 +29,12 @@ class TallyTests(unittest.TestCase):
         self.assertEqual(totals, {"ok": 1, "fail": 1, "run": 1, "queued": 1, "held": 1, "done": 3, "total": 6})
         self.assertEqual(alt_text(totals), "3 of 6 jobs done, 1 failed, 1 running, 1 queued, 1 held")
 
-    def test_version_follows_the_counts(self):
+    def test_version_follows_the_images(self):
         totals = tally([build("pending", "a")])
-        same = version(totals, [("x86_64", totals)])
-        self.assertEqual(same, version(dict(totals), [("x86_64", dict(totals))]))
-        self.assertNotEqual(same, version(tally([build("succeeded", "a")]), [("x86_64", totals)]))
+        same = version(head_svg(totals, "light"), head_svg(totals, "dark"))
+        self.assertEqual(same, version(head_svg(dict(totals), "light"), head_svg(dict(totals), "dark")))
+        done = tally([build("succeeded", "a")])
+        self.assertNotEqual(same, version(head_svg(done, "light"), head_svg(done, "dark")))
 
 
 class SvgTests(unittest.TestCase):

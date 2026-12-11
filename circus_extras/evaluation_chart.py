@@ -30,9 +30,6 @@ PARTS = (
 # Narrow enough that a phone shows it near its own size, so the text stays
 # readable; GitHub scales wider images down to the comment's width.
 WIDTH = 400
-# Bump when the drawing changes: it is part of the image URLs, so GitHub's
-# image proxy, which caches by URL, fetches the new drawing.
-LAYOUT = 4
 NAME_WIDTH = 112
 COUNT_WIDTH = 60
 # Text colours of GitHub's light and dark themes. Inside an <img> the SVG's
@@ -64,10 +61,14 @@ def tally(builds):
     return {key: counts[key] for key in ("ok", "fail", "run", "queued", "held", "done", "total")}
 
 
-def version(totals, jobsets):
-    """A short digest of what the chart shows: a new one makes camo fetch it again."""
-    text = repr((LAYOUT, totals, sorted((name, sorted(counts.items())) for name, counts in jobsets)))
-    return sha256(text.encode()).hexdigest()[:12]
+def version(*svgs):
+    """A short digest of a part's images, for its URL.
+
+    camo caches by URL, so a part's URL changes exactly when one of its images
+    does: a drawing change needs no manual bump, and a part whose image stays
+    the same keeps its URL (and camo's copy) when another part changes.
+    """
+    return sha256(b"\0".join(svgs)).hexdigest()[:12]
 
 
 def alt_text(totals):

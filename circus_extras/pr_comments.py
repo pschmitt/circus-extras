@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from .api import Circus, held, skip_while_circus_down
-from .evaluation_chart import FAILED_BUILDS, alt_text, tally, version
+from .evaluation_chart import FAILED_BUILDS, THEMES, alt_text, head_svg, row_svg, tally, version
 from .github import GitHub as GitHubClient
 from .github_webhook import repository_slug
 
@@ -145,29 +145,30 @@ def chart_image(evaluation, builds, public_url, jobsets):
 
     GitHub strips image maps, so each part is an image of its own with its own
     link: the bar opens the evaluation, each jobset row that jobset's
-    evaluation. The version query
-    changes with the counts, so GitHub's image proxy fetches new parts whenever
-    the comment changes, and the comment changes only when the counts do.
+    evaluation. Each part's version query is a digest of the images it shows,
+    so GitHub's image proxy fetches a part again only when that part changes.
     """
     totals = tally(builds)
-    named = [(row["name"], tally(row["builds"])) for row in jobsets or ()]
     evaluation_id = UUID(evaluation["id"])
-    base = f"{public_url}/badge/evaluation/{evaluation_id}.svg?v={version(totals, named)}"
+    base = f"{public_url}/badge/evaluation/{evaluation_id}.svg"
     detail = f"{public_url}/evaluation/{evaluation_id}"
 
-    def picture(href, query, alt):
+    def picture(href, query, alt, draw):
+        v = version(*(draw(theme) for theme in THEMES))
         # GitHub picks the <source> that matches its own theme, not the OS's.
         return (
-            f'<a href="{href}"><picture><source media="(prefers-color-scheme: dark)" srcset="{base}&{query}&theme=dark">'
-            f'<img alt="{alt}" src="{base}&{query}&theme=light"></picture></a>'
+            f'<a href="{href}"><picture><source media="(prefers-color-scheme: dark)" srcset="{base}?v={v}&{query}&theme=dark">'
+            f'<img alt="{alt}" src="{base}?v={v}&{query}&theme=light"></picture></a>'
         )
 
-    lines = [picture(detail, "part=head", alt_text(totals))]
+    lines = [picture(detail, "part=head", alt_text(totals), lambda theme: head_svg(totals, theme))]
     if jobsets and len(jobsets) > 1:
         for row in sorted(jobsets, key=lambda row: row["name"]):
-            alt = cell(f"{row['name']}: {alt_text(tally(row['builds']))}").replace('"', "")
+            counts = tally(row["builds"])
+            alt = cell(f"{row['name']}: {alt_text(counts)}").replace('"', "")
             href = f"{public_url}/evaluation/{UUID(row['evaluation']['id'])}"
-            lines.append(picture(href, f"part=jobset&name={quote(row['name'], safe='')}", alt))
+            lines.append(picture(href, f"part=jobset&name={quote(row['name'], safe='')}", alt,
+                                 lambda theme, row=row, counts=counts: row_svg(row["name"], counts, theme)))
     # One newline between parts: GitHub turns it into a line break, and a
     # <br> on top of it left an empty line after every part.
     return "\n".join(lines)
