@@ -55,6 +55,17 @@ class ArtifactJobsTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 ce.load_artifacts("github:example/config/rev", {name: ce.Effect(name)})
 
+    def test_effect_without_an_artifact_is_not_evaluated(self) -> None:
+        effects = {
+            "publish.standard": ce.Effect("publish.standard"),
+            "publish.declaroid-apk-cache": ce.Effect("publish.declaroid-apk-cache"),
+        }
+        result = {"publish.standard": f"/nix/store/{'a' * 32}-output"}
+        with patch.object(ce.subprocess, "run", return_value=SimpleNamespace(stdout=json.dumps(result))) as run:
+            self.assertEqual(ce.load_artifacts("github:example/config/rev", effects), result)
+        self.assertIn('"publish.standard"', run.call_args.args[0][-1])
+        self.assertNotIn("declaroid", run.call_args.args[0][-1])
+
     def test_phone_publication_retries_after_a_delay(self) -> None:
         states = {"publish.termuxpp-phone": ("failed", "upload failed"), "publish.standard": ("failed", "failed")}
         retry_at = {}

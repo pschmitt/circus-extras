@@ -609,8 +609,14 @@ ARTIFACT_JOBS = {
     "publish.publish-circus-qemu-worker-image": "rworker-circus-qemu",
 }
 
+# Effects that publish nothing Circus builds, so there is no artifact to wait
+# for: they are ready as soon as the commit is seen.
+NO_ARTIFACT_EFFECTS = frozenset({"publish.declaroid-apk-cache"})
+
 
 def load_artifacts(flake_ref: str, effects: dict[str, Effect]) -> dict[str, str]:
+    """Store path of the artifact each effect publishes (none for NO_ARTIFACT_EFFECTS)."""
+
     def job_expression(name: str) -> str:
         if name in ARTIFACT_JOBS:
             return f"builtins.getAttr {json.dumps(ARTIFACT_JOBS[name])} jobs.images"
@@ -620,7 +626,7 @@ def load_artifacts(flake_ref: str, effects: dict[str, Effect]) -> dict[str, str]
             return f"builtins.getAttr {json.dumps(package)} jobs.packages.aarch64-linux"
         raise ValueError(f"unknown publishing effect: {name}")
 
-    jobs = {name: job_expression(name) for name in effects}
+    jobs = {name: job_expression(name) for name in effects if name not in NO_ARTIFACT_EFFECTS}
     result = subprocess.run(
         [
             "nix", "eval", "--json", f"{flake_ref}#circusJobs",
@@ -683,7 +689,7 @@ def watch_artifacts(settings: Settings) -> None:
                     flake_ref = f"github:{settings.repository}/{commit}"
                     effects = list_effects(settings, flake_ref)
                     artifacts = load_artifacts(flake_ref, effects)
-                    if effects.keys() != artifacts.keys():
+                    if effects.keys() - NO_ARTIFACT_EFFECTS != artifacts.keys():
                         raise ValueError("publishing effects and artifact prerequisites differ")
                     states = {
                         name: ("pending", "Waiting for the artifact in the Circus cache.") for name in effects
@@ -701,9 +707,14 @@ def watch_artifacts(settings: Settings) -> None:
                     write_status(settings, commit, states)
                 cached = {
                     path: artifact_cached(settings.cache_url, path)
-                    for path in {artifacts[name] for name in effects if states[name][0] in {"pending", "running"}}
+                    for path in {
+                        artifacts[name]
+                        for name in effects
+                        if name in artifacts and states[name][0] in {"pending", "running"}
+                    }
                 }
                 ready = {name for name, path in artifacts.items() if cached.get(path)}
+                ready |= {name for name in effects if name in NO_ARTIFACT_EFFECTS}
                 if ready:
                     process(
                         {"commit_hash": commit},
