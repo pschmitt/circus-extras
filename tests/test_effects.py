@@ -225,6 +225,33 @@ class ArtifactCacheTest(unittest.TestCase):
             self.assertFalse(ce.artifact_cached("http://127.0.0.1:3000/nix-cache/", path))
 
 
+class HoldArtifactsTest(unittest.TestCase):
+    def test_roots_wanted_paths_and_drops_the_rest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = Path(tmp) / "gcroots"
+            roots.mkdir()
+            stale = roots / f"{'b' * 32}-old"
+            stale.symlink_to(tmp)
+            path = f"/nix/store/{'a' * 32}-iso"
+            with patch.object(ce.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                ce.hold_artifacts(roots, {path})
+            self.assertFalse(stale.is_symlink())
+            self.assertEqual(
+                run.call_args.args[0],
+                ["nix-store", "--realise", path, "--add-root", str(roots / f"{'a' * 32}-iso"), "--indirect"],
+            )
+
+    def test_existing_root_is_not_realised_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = Path(tmp) / "gcroots"
+            roots.mkdir()
+            (roots / f"{'a' * 32}-iso").symlink_to(tmp)
+            with patch.object(ce.subprocess, "run") as run:
+                ce.hold_artifacts(roots, {f"/nix/store/{'a' * 32}-iso"})
+            run.assert_not_called()
+
+
 class DryRunTest(unittest.TestCase):
     def test_ready_artifacts_run_independently_and_only_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

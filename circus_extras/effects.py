@@ -75,6 +75,10 @@ class Settings:
     def lock_dir(self) -> Path:
         return self.state_dir / "locks"
 
+    @property
+    def gcroot_dir(self) -> Path:
+        return self.state_dir / "gcroots"
+
 
 @dataclass(frozen=True)
 class Effect:
@@ -650,8 +654,9 @@ def artifact_cached(cache_url: str, path: str) -> bool:
                 return True
     except OSError:
         pass
-    # An operator can restore a signed artifact from the shared S3 cache
-    # even when Circus has no upload record for a reused build.
+    # hold_artifacts realises artifacts that Circus no longer serves (for
+    # example a reused build whose local copy was garbage-collected) from
+    # the configured substituters.
     return subprocess.run(
         ["nix-store", "--check-validity", path],
         stdout=subprocess.DEVNULL,
@@ -659,6 +664,38 @@ def artifact_cached(cache_url: str, path: str) -> bool:
         check=False,
         timeout=15,
     ).returncode == 0
+
+
+def hold_artifacts(gcroot_dir: Path, paths: set[str]) -> None:
+    """Keep the artifacts of unpublished effects in the local store.
+
+    Stock Circus serves agent-built outputs from this host's store and only
+    records them, so the nix-gc timer and Circus's own GC delete artifacts
+    that wait longer than a day for publication; a reused build in a later
+    evaluation then points at a path nobody has. Realise each wanted path
+    (substituting it when it is gone) under an indirect GC root, and drop the
+    roots of paths no longer wanted.
+    """
+    gcroot_dir.mkdir(parents=True, exist_ok=True)
+    wanted = {Path(path).name: path for path in paths}
+    for link in gcroot_dir.iterdir():
+        if link.name not in wanted:
+            link.unlink(missing_ok=True)
+    for name, path in wanted.items():
+        link = gcroot_dir / name
+        if link.is_symlink() and link.exists():
+            continue
+        result = subprocess.run(
+            ["nix-store", "--realise", path, "--add-root", str(link), "--indirect"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=3600,
+        )
+        if result.returncode != 0:
+            link.unlink(missing_ok=True)
+            log.warning("cannot realise artifact %s: %s", path, result.stderr.strip()[-300:])
 
 
 def retry_phone_effects(states: dict[str, tuple[str, str]], retry_at: dict[str, float], now: float) -> bool:
@@ -705,14 +742,13 @@ def watch_artifacts(settings: Settings) -> None:
                     retry_at.clear()
                 if retry_phone_effects(states, retry_at, time.monotonic()):
                     write_status(settings, commit, states)
-                cached = {
-                    path: artifact_cached(settings.cache_url, path)
-                    for path in {
-                        artifacts[name]
-                        for name in effects
-                        if name in artifacts and states[name][0] in {"pending", "running"}
-                    }
+                wanted = {
+                    artifacts[name]
+                    for name in effects
+                    if name in artifacts and states[name][0] in {"pending", "running"}
                 }
+                hold_artifacts(settings.gcroot_dir, wanted)
+                cached = {path: artifact_cached(settings.cache_url, path) for path in wanted}
                 ready = {name for name, path in artifacts.items() if cached.get(path)}
                 ready |= {name for name in effects if name in NO_ARTIFACT_EFFECTS}
                 if ready:
