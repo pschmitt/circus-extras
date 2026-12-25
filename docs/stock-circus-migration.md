@@ -25,11 +25,13 @@ built here on top of its API and files, or it is left out.
 
 ## Direct database access
 
-Two `serverTuning` parts work on the Circus database itself, because the
-API has no equivalent. Check both when Circus changes its schema.
+Three `serverTuning` parts work on the Circus database itself, because the
+API has no equivalent. Check them when Circus changes its schema.
 
 - `ops/narinfo-index.sql` adds an index to `narinfo_cache` (read-only for
   Circus data).
+- `ops/build-output-index.sql` adds an index on `builds.build_output_path`
+  (read-only for Circus data). Without it every cache miss scans `builds`.
 - `ops/requeue-orphaned-evaluations.sql` runs before every circus-evaluator
   start and puts the evaluations a dead evaluator left in `running` back to
   `pending`. It is Circus's own `sweep_orphaned` statement without the age

@@ -801,7 +801,7 @@ in
         (lib.mkIf tuning.enable {
           circus-server.serviceConfig.LimitNOFILE = tuning.openFilesLimit;
           circus-extras-narinfo-index = {
-            description = "Index Circus narinfo lookups by store path prefix";
+            description = "Index Circus binary cache lookups";
             # circus-server creates narinfo_cache in its migrations.
             after = [
               "postgresql-setup.service"
@@ -826,6 +826,8 @@ in
                 tuning.database
                 "--file"
                 "${../ops/narinfo-index.sql}"
+                "--file"
+                "${../ops/build-output-index.sql}"
               ];
             };
           };
